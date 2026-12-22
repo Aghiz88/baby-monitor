@@ -4,20 +4,21 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Baby Monitor - Sign in</title>
 <link rel="stylesheet" href="/style.css"><link rel="icon" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#0f1420">
+<meta name="theme-color" content="#16152b">
 </head>
 <body>
 <div class="center-page">
-  <form class="card" id="f" style="width:100%;max-width:360px">
-    <h1>👶 Baby Monitor</h1>
-    <p class="muted" id="intro">Enter the PIN, or scan the QR code on the setup page of the Baby Monitor PC.</p>
-    <input id="pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN" required style="width:100%;font-size:1.3rem;text-align:center;letter-spacing:.3em">
-    <p id="err" style="color:var(--bad);min-height:1.4em"></p>
-    <button class="primary big" style="width:100%">Sign in</button>
+  <form class="sheet" id="f">
+    <div class="moon-art"></div>
+    <h1>Baby Monitor</h1>
+    <p id="intro">Scan the QR code on the Baby Monitor PC, or type the PIN shown there.</p>
+    <input id="pin" class="pin-input" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN" aria-label="PIN" required>
+    <p id="err" class="err" role="alert"></p>
+    <button class="primary big wide">Sign in</button>
   </form>
 </div>
 <script>
-if (new URLSearchParams(location.search).get('expired')) document.getElementById('intro').textContent = 'This QR link is no longer valid. Scan the new QR code on the Baby Monitor PC (http://localhost:8080/setup), or enter the PIN.';
+if (new URLSearchParams(location.search).get('expired')) document.getElementById('intro').textContent = 'That QR code is old. Scan the new one on the Baby Monitor PC (open http://localhost:8080/setup there), or type the PIN.';
 document.getElementById('f').onsubmit = async e => {
   e.preventDefault();
   const err = document.getElementById('err'); err.textContent = '';

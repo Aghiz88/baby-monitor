@@ -4,28 +4,29 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Baby Monitor</title>
 <link rel="stylesheet" href="/style.css"><link rel="icon" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#0f1420"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#16152b"><meta name="apple-mobile-web-app-capable" content="yes">
 </head>
 <body>
 <div class="center-page">
-  <div class="choice">
-    <h1>👶 Baby Monitor</h1>
-    <a class="card" href="/viewer.html">
-      <div class="emoji">👀</div>
-      <h2>Watch baby</h2>
-      <div class="muted">Use this on your phone, iPad, tablet or computer. Live video, listen, talk, alerts and lullabies.</div>
+  <div class="home">
+    <div class="brand"><span class="mark"><i class="ic" data-i="moon"></i></span>Baby Monitor</div>
+    <a class="choice main" href="/viewer.html">
+      <i class="ic" data-i="eye"></i>
+      <strong>Watch the baby</strong>
+      <span>On your phone, iPad or computer</span>
     </a>
-    <a class="card" href="/camera.html">
-      <div class="emoji">📷</div>
-      <h2>Be the baby camera</h2>
-      <div class="muted">Open this on the old Android phone placed near the baby. Keep it plugged in and on this page.</div>
+    <a class="choice" href="/camera.html">
+      <i class="ic" data-i="phone"></i>
+      <strong>Use this phone as the camera</strong>
+      <span>On the old phone next to the cot</span>
     </a>
-    <div class="btn-row">
-      <a class="btn" href="/setup">📱 QR codes / add a device</a>
-      <button id="logout">Sign out</button>
+    <div class="btn-row" style="margin-top:.6rem">
+      <a class="btn ghost" href="/setup"><i class="ic" data-i="qr"></i>Add a device</a>
+      <button id="logout" class="ghost"><i class="ic" data-i="logout"></i>Sign out</button>
     </div>
   </div>
 </div>
+<script src="/icons.js"></script>
 <script>
 document.getElementById('logout').onclick = async () => { await fetch('/api/logout', { method: 'POST' }); location.href = '/login.html'; };
 </script>

@@ -39,8 +39,8 @@ async function init() {
   renderLocal();
   updateNotifyInfo();
   $('#secureInfo').textContent = window.isSecureContext
-    ? 'Secure connection: talk and notifications are available.'
-    : 'This page is not on HTTPS, so Talk and push notifications are disabled by the browser. Use the HTTPS / remote link (see README).';
+    ? ''
+    : 'Talk and notifications are switched off by the browser on this link. Scan the internet-link QR code on the setup page to use them.';
 }
 init().catch(e => BM.toast(e.message));
 
@@ -75,13 +75,14 @@ function setConn(kind, text) { $('#connDot').className = 'dot ' + kind; $('#conn
 function cameraChanged() {
   const msg = $('#centerMsg');
   if (!cameraOnline) {
-    msg.textContent = 'Baby camera is offline. Open camera.html on the camera phone.';
+    msg.textContent = 'The baby phone is not connected. Check that it is on, plugged in and showing the camera page.';
     msg.classList.remove('hidden');
-    setConn('bad', 'Camera offline');
+    setConn('bad', 'Offline');
     video.srcObject = null;
+    renderState(null);
     return;
   }
-  msg.textContent = 'Connecting to camera…';
+  msg.textContent = 'Connecting to the baby phone…';
   msg.classList.remove('hidden');
   setConn('warn', 'Connecting…');
   watchRtc();
@@ -176,8 +177,14 @@ function applyStatus(s) {
   const opts = (s.cameras || []).map(c => `<option value="${escapeAttr(c.deviceId)}">${escapeHtml(c.label)}</option>`).join('');
   if (camSel.dataset.opts !== opts) { camSel.innerHTML = opts; camSel.dataset.opts = opts; }
   camSel.value = s.deviceId || '';
-  const bat = s.battery ? ` · 🔋 ${s.battery.level}%${s.battery.charging ? ' ⚡' : ''}` : '';
-  $('#camInfo').textContent = `${s.cameraLabel || ''}${bat} · ${s.viewers || 0} watching${s.talking ? ' · 🎤 someone is talking' : ''}`;
+  $('#batChip').classList.toggle('hidden', !s.battery);
+  if (s.battery) {
+    $('#batText').textContent = s.battery.level + '%' + (s.battery.charging ? ' charging' : '');
+    $('#batChip').style.color = !s.battery.charging && s.battery.level <= 20 ? 'var(--rose)' : '';
+  }
+  $('#talkBadge').classList.toggle('hidden', !s.talking);
+  const n = s.viewers || 0;
+  $('#camInfo').textContent = `${s.cameraLabel || 'Camera'} · ${n} ${n === 1 ? 'device' : 'devices'} watching`;
   $('#zoneInfo').textContent = s.zoneInfo || '';
   renderState(s.babyState);
   // settings form (don't fight the user while they are dragging)
@@ -193,18 +200,39 @@ function applyStatus(s) {
   const m = s.media || {};
   $('#nowPlaying').classList.toggle('hidden', !m.playing);
   $('#npTitle').textContent = m.title || '';
-  $('#npPause').textContent = m.paused ? '▶ Resume' : '⏸ Pause';
+  BMIcon.set($('#npPause .ic'), m.paused ? 'play' : 'pause');
+  $('#npPause span').textContent = m.paused ? 'Resume' : 'Pause';
   if (document.activeElement !== $('#vol')) { $('#vol').value = Math.round((m.volume ?? 0.6) * 100); }
   $('#volVal').textContent = $('#vol').value + '%';
   $('#screenMode').value = s.screen || 'on';
   drawOverlay();
 }
 
+// The big status line: what the baby is doing, and for how long.
+const STATE_WORD = { calm: 'Calm', moving: 'Moving', awake: 'Awake' };
+const STATE_EVENT = { calm: 'settled', moving: 'motion', awake: 'awake' };
+let shownState = null, stateSince = 0;
 function renderState(st) {
-  const pill = $('#statePill');
-  pill.className = 'state-pill ' + (st || '');
-  pill.textContent = { calm: '😴 Calm', moving: '👶 Moving', awake: '⚠️ Awake?' }[st] || '-';
+  if (!cameraOnline) st = null;
+  if (st !== shownState) {
+    shownState = st;
+    stateSince = Date.now();
+    // After a page load, use the last matching event as a better start time.
+    const ev = st && eventList.find(e => e.kind === STATE_EVENT[st]);
+    if (ev && Date.now() - ev.time < 12 * 3600e3) stateSince = ev.time;
+  }
+  const w = $('#stateWord');
+  w.className = 'state-word ' + (st || '');
+  w.textContent = st ? STATE_WORD[st] : (cameraOnline ? 'Waiting' : 'Camera offline');
+  $('#stage').dataset.state = st || '';
+  renderStateFor();
 }
+function renderStateFor() {
+  if (!shownState) { $('#stateFor').textContent = ''; return; }
+  const min = Math.floor((Date.now() - stateSince) / 60000);
+  $('#stateFor').textContent = min < 1 ? 'just now' : min < 60 ? `for ${min} min` : `for ${Math.floor(min / 60)} h ${min % 60} min`;
+}
+setInterval(renderStateFor, 15000);
 
 function applyLevels(m) {
   $('#motionMeter').style.width = (m.motion || 0) + '%';
@@ -226,24 +254,24 @@ function drawOverlay() {
 window.addEventListener('resize', drawOverlay);
 
 // ------------------------------------------------------------------ events ---
-const KIND = { motion: '👶 Movement', awake: '⚠️ Awake', sound: '🔊 Sound', settled: '😴 Settled', 'no-baby': '❓ Not in zone', camera: '📷 Camera' };
+const KIND = { motion: 'Movement', awake: 'Baby is awake', sound: 'Sound', settled: 'Settled down', 'no-baby': 'Not in the zone', camera: 'Camera' };
 let eventList = [];
 function renderEvents(list) {
   eventList = list.slice(0, 100);
   const box = $('#events');
-  if (!eventList.length) { box.innerHTML = '<p class="muted small">No activity yet.</p>'; return; }
+  if (!eventList.length) { box.innerHTML = '<p class="empty">Nothing yet. Movement and sounds appear here.</p>'; return; }
   box.replaceChildren(...eventList.map(eventEl));
 }
 function eventEl(e) {
   const d = document.createElement('div');
-  d.className = 'event' + (e.alert ? ' alert' : '');
-  if (e.thumb) { const i = document.createElement('img'); i.src = e.thumb; i.alt = ''; d.appendChild(i); }
+  d.className = 'event k-' + e.kind + (e.alert ? ' alert' : '');
   const t = document.createElement('div');
-  t.innerHTML = `<div class="k"></div><div class="small"></div><div class="small muted"></div>`;
+  t.innerHTML = `<div class="k"></div><div class="small muted"></div><div class="when"></div>`;
   t.children[0].textContent = KIND[e.kind] || e.kind;
   t.children[1].textContent = e.message;
   t.children[2].textContent = BM.fmtTime(e.time);
   d.appendChild(t);
+  if (e.thumb) { const i = document.createElement('img'); i.src = e.thumb; i.alt = 'Picture at the time'; d.appendChild(i); }
   return d;
 }
 function addEvent(e) {
@@ -252,7 +280,7 @@ function addEvent(e) {
 }
 
 function alarm(e) {
-  const text = `${KIND[e.kind] || 'Alert'}: ${e.message} (${BM.fmtTime(e.time)})`;
+  const text = `${e.message} (${BM.fmtTime(e.time)})`;
   $('#alertText').textContent = text;
   $('#alertBanner').classList.remove('hidden');
   if (local.vibrate && navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]);
@@ -290,13 +318,16 @@ function urlB64ToUint8(b64) {
 function updateNotifyInfo() {
   const info = [];
   const canPush = window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && BM.config && BM.config.vapidPublicKey;
-  if (localStorage.getItem('bm-push')) info.push('✅ Push notifications are on for this device, even when this page is closed.');
-  else if (canPush) info.push('Tap "Enable notifications" to get alerts even when this page is closed.');
-  else if (!window.isSecureContext) info.push('Push notifications need the HTTPS link. While this page is open you still get the alarm sound and banner.');
-  else info.push('This browser cannot receive push notifications. On iPhone/iPad: Share → Add to Home Screen, then open it from there.');
+  const on = !!localStorage.getItem('bm-push');
+  if (on) info.push('Alerts reach this device even when this page is closed.');
+  else if (canPush) info.push('Get a notification when the baby wakes, even with this page closed.');
+  else if (!window.isSecureContext) info.push('Notifications need the internet link from the setup page. While this page is open you still get the alarm.');
+  else info.push('This browser cannot get notifications. On iPhone or iPad: tap Share, then Add to Home Screen, and open it from there.');
   if (BM.config && BM.config.ntfy) info.push('Also sent to ntfy: ' + BM.config.ntfy);
   $('#notifyInfo').textContent = info.join(' ');
-  $('#notifyBtn').textContent = localStorage.getItem('bm-push') ? 'Disable notifications' : 'Enable notifications';
+  $('#notifyTitle').textContent = on ? 'Alerts are on' : 'Get alerts on this device';
+  $('#notifyBtn').textContent = on ? 'Turn off' : 'Turn on alerts';
+  $('#notifyBtn').className = on ? 'ghost' : 'primary';
 }
 $('#notifyBtn').onclick = async () => {
   try {
@@ -316,8 +347,8 @@ $('#notifyBtn').onclick = async () => {
       const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(BM.config.vapidPublicKey) });
       await BM.api('/api/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sub) });
       localStorage.setItem('bm-push', '1');
-      BM.toast('Notifications enabled');
-    } else BM.toast('Notifications enabled while this page is open');
+      BM.toast('Alerts turned on');
+    } else BM.toast('Alerts are on while this page is open');
   } catch (e) { BM.toast(e.message, 6000); }
   updateNotifyInfo();
 };
@@ -333,7 +364,8 @@ function applyListen() {
   video.muted = !local.listen;
   if (local.listen) video.play().catch(() => {});
   $('#listenBtn').classList.toggle('on', local.listen);
-  $('#listenBtn').querySelector('.i').textContent = local.listen ? '🔊' : '🔇';
+  BMIcon.set($('#listenBtn .ic'), local.listen ? 'volume' : 'volume-off');
+  $('#listenBtn span').textContent = local.listen ? 'Listening' : 'Listen';
 }
 $('#listenBtn').onclick = () => { local.listen = !local.listen; saveLocal(); applyListen(); };
 
@@ -347,7 +379,7 @@ $('#talkBtn').onclick = async () => {
     await audioTx.sender.replaceTrack(micTrack);
     talking = true;
     $('#talkBtn').classList.add('on');
-    $('#talkBtn').querySelector('span:last-child').textContent = 'Stop talk';
+    $('#talkBtn span').textContent = 'Stop talking';
     cmd('talk', { on: true });
   } catch (e) { BM.toast('Microphone: ' + e.message); }
 };
@@ -357,7 +389,7 @@ async function stopTalk() {
   if (micTrack) micTrack.stop();
   micTrack = null;
   $('#talkBtn').classList.remove('on');
-  $('#talkBtn').querySelector('span:last-child').textContent = 'Talk';
+  $('#talkBtn span').textContent = 'Talk';
   cmd('talk', { on: false });
 }
 
@@ -375,6 +407,7 @@ $('#fsBtn').onclick = () => {
 };
 document.addEventListener('fullscreenchange', () => setTimeout(drawOverlay, 200));
 $('#drawBtn').onclick = () => startDraw();
+$('#soothBtn').onclick = () => { openTab('media'); $('.side').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 $('#restartCam').onclick = () => confirm('Restart the camera page on the phone?') && cmd('restart');
 $('#logout').onclick = async () => { await fetch('/api/logout', { method: 'POST' }); location.href = '/login.html'; };
 $('#forceSnap').onchange = e => { local.forceSnap = e.target.checked; saveLocal(); setSnapshotMode(local.forceSnap || !(pc && pc.connectionState === 'connected')); };
@@ -459,21 +492,25 @@ const vol = () => Number($('#vol').value) / 100;
 const onScreen = () => $('#onScreen').checked;
 function renderBuiltins() {
   $('#builtinList').replaceChildren(...Sounds.LIST.map(s => item(s.title, [
-    ['▶', () => cmd('play', { source: 'builtin', name: s.id, volume: vol(), onScreen: onScreen() })],
+    ['play', 'Play ' + s.title, () => cmd('play', { source: 'builtin', name: s.id, volume: vol(), onScreen: onScreen() })],
   ])));
 }
 function renderLibrary() {
   const list = $('#libList');
-  if (!media.length) { list.innerHTML = '<p class="small muted">No files yet. Upload an mp3 or mp4 below.</p>'; return; }
-  list.replaceChildren(...media.map(f => item(`${f.kind === 'video' ? '🎬' : '🎵'} ${f.name}`, [
-    ['▶', () => cmd('play', { source: 'library', name: f.name, volume: vol(), onScreen: onScreen() })],
-    ['🗑', async () => { if (confirm('Delete ' + f.name + '?')) await BM.api('/api/media/' + encodeURIComponent(f.name), { method: 'DELETE' }).catch(e => BM.toast(e.message)); }],
+  if (!media.length) { list.innerHTML = '<p class="hint" style="margin:0">Upload a song or video, such as an mp3 or mp4, to play it on the baby phone.</p>'; return; }
+  list.replaceChildren(...media.map(f => item(f.name, [
+    ['trash', 'Delete ' + f.name, async () => { if (confirm('Delete ' + f.name + '?')) await BM.api('/api/media/' + encodeURIComponent(f.name), { method: 'DELETE' }).catch(e => BM.toast(e.message)); }],
+    ['play', 'Play ' + f.name, () => cmd('play', { source: 'library', name: f.name, volume: vol(), onScreen: onScreen() })],
   ])));
 }
 function item(label, buttons) {
   const d = document.createElement('div'); d.className = 'item';
   const n = document.createElement('span'); n.className = 'name'; n.textContent = label; d.appendChild(n);
-  for (const [t, fn] of buttons) { const b = document.createElement('button'); b.textContent = t; b.onclick = fn; d.appendChild(b); }
+  for (const [icon, label, fn] of buttons) {
+    const b = document.createElement('button');
+    b.innerHTML = BMIcon.svg(icon); b.className = icon; b.setAttribute('aria-label', label); b.title = label; b.onclick = fn;
+    d.appendChild(b);
+  }
   return d;
 }
 $('#npPause').onclick = () => cmd(state && state.media && state.media.paused ? 'resume' : 'pause');
@@ -504,10 +541,11 @@ $('#upload').onchange = e => {
 };
 
 // -------------------------------------------------------------------- tabs ---
-$$('[data-tab]').forEach(b => b.onclick = () => {
-  $$('[data-tab]').forEach(x => x.classList.toggle('active', x === b));
-  $$('[data-panel]').forEach(p => p.classList.toggle('hidden', p.dataset.panel !== b.dataset.tab));
-});
+function openTab(name) {
+  $$('[data-tab]').forEach(x => { x.classList.toggle('active', x.dataset.tab === name); x.setAttribute('aria-selected', x.dataset.tab === name); });
+  $$('[data-panel]').forEach(p => p.classList.toggle('hidden', p.dataset.panel !== name));
+}
+$$('[data-tab]').forEach(b => b.onclick = () => openTab(b.dataset.tab));
 
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function escapeAttr(s) { return escapeHtml(s); }

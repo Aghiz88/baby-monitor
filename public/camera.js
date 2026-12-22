@@ -44,8 +44,7 @@ const levels = { motion: 0, sound: 0 };
 let suppressSoundUntil = 0;
 
 if (!window.isSecureContext) {
-  $('#secureWarn').textContent = 'Warning: the camera only works on https:// or http://localhost. ' +
-    'Run the server on this phone (Termux) and open http://localhost:8080/camera.html, or use HTTPS.';
+  $('#secureWarn').textContent = 'This link cannot use the camera. Scan the camera QR code on the Baby Monitor PC again.';
 }
 $('#startCamera').value = S.facing === 'user' ? 'user' : 'environment';
 
@@ -67,6 +66,7 @@ $('#startBtn').onclick = async () => {
     connect();
     renderSettings();
     if (S.zoneMode === 'auto' && S.alertNoBaby) scheduleBabyCheck();
+    armAutoDim();
   } catch (e) {
     console.error(e);
     $('#startErr').textContent = 'Could not start camera: ' + (e.message || e.name) +
@@ -598,7 +598,25 @@ function setScreen(mode) {
   sendStatus();
 }
 $('#dimBtn').onclick = () => setScreen('dim');
-$('#dim').onclick = () => setScreen('on');
+$('#dim').onclick = () => { setScreen('on'); armAutoDim(); };
+
+// A bright screen next to a sleeping baby is a bad idea: go dark after
+// 2 minutes without a touch, unless a video or the night sky is showing.
+const AUTO_DIM_MS = 120000;
+let autoDimTimer = null, dimHintTimer = null;
+function armAutoDim() {
+  clearTimeout(autoDimTimer); clearTimeout(dimHintTimer);
+  $('#dimHint').classList.add('hidden');
+  dimHintTimer = setTimeout(() => { if (screenMode === 'on') $('#dimHint').classList.remove('hidden'); }, AUTO_DIM_MS - 20000);
+  autoDimTimer = setTimeout(() => {
+    $('#dimHint').classList.add('hidden');
+    const panelOpen = !$('#panel').classList.contains('hidden');
+    if (screenMode === 'on' && layer.classList.contains('hidden') && !panelOpen) setScreen('dim');
+    else armAutoDim();
+  }, AUTO_DIM_MS);
+}
+$('#dimNow').onclick = e => { e.stopPropagation(); setScreen('dim'); };
+document.addEventListener('pointerdown', e => { if (screenMode === 'on' && !e.target.closest('#dimNow')) armAutoDim(); }, true);
 setInterval(() => {
   const d = new Date();
   $('#dimClock').textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
@@ -644,7 +662,7 @@ async function handleCommand(from, cmd, a) {
       case 'resume': await resumeMedia(); break;
       case 'stop': stopMedia(); break;
       case 'volume': setVolume(a.volume); break;
-      case 'screen': setScreen(a.mode); break;
+      case 'screen': setScreen(a.mode); if (a.mode !== 'dim') armAutoDim(); break;
       case 'talk':
         if (a.on) talkers.add(from); else { talkers.delete(from); suppressSoundUntil = Date.now() + 2000; }
         sendStatus(); break;

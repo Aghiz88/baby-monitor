@@ -9,11 +9,11 @@ Your PC runs the server. All the other devices connect when you **scan a QR code
    - The first time, it installs what it needs (about 1 minute). If Windows asks, click **Allow access**.
    - Your browser opens the **setup page** with two QR codes. Keep the black window open.
 
-**2. On the old Android phone:** scan the **"Baby phone (camera)"** QR code with the Camera app → tap the link → tap **Start monitoring** → tap **Allow**.
+**2. On the old Android phone:** scan the **"The baby phone"** QR code with the Camera app → tap the link → tap **Start** → tap **Allow**. The screen goes dark by itself after 2 minutes; monitoring keeps running.
    Put the phone near the cot and connect the charger.
 
-**3. On your phone / iPad / tablet:** scan the **"Your phone, iPad or tablet"** QR code → tap **Start watching**.
-   On the **Alerts** tab, tap **Enable notifications**. Add the page to your home screen (iPhone/iPad: Share → Add to Home Screen).
+**3. On your phone / iPad / tablet:** scan the **"Each parent's phone or tablet"** QR code → tap **Start watching**.
+   Tap **Turn on alerts**. Add the page to your home screen (iPhone/iPad: Share → Add to Home Screen).
 
 That is all. It works at home and away from home (on mobile data).
 
