@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Baby Monitor - Setup</title>
+<link rel="stylesheet" href="/style.css"><link rel="icon" href="/icon.svg">
+<style>
+  .wrap { max-width: 1000px; margin: 0 auto; padding: 1.2rem; }
+  .qr-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); margin-top: 1rem; }
+  .qr-card { text-align: center; }
+  .qr-card .step { display: inline-grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; background: #2563eb; font-weight: 700; margin-bottom: .4rem; }
+  .qr { background: #fff; border-radius: 12px; padding: 10px; width: min(260px, 70vw); margin: .8rem auto; }
+  .qr svg { display: block; width: 100%; height: auto; }
+  .how { text-align: left; margin: .6rem auto 0; max-width: 320px; padding-left: 1.2rem; }
+  .how li { margin: .25rem 0; }
+  .status { display: flex; flex-wrap: wrap; gap: .6rem 1.2rem; align-items: center; }
+  .warnbox { background: #422006; border: 1px solid #a16207; border-radius: 10px; padding: .6rem .8rem; margin-top: .8rem; }
+  code { background: var(--panel2); padding: .1em .35em; border-radius: 5px; word-break: break-all; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>👶 Baby Monitor is running</h1>
+  <div class="card status">
+    <span><span class="dot" id="tDot"></span> Internet link: <b id="tState">…</b></span>
+    <span><span class="dot" id="cDot"></span> Baby camera: <b id="cState">…</b></span>
+    <span>👀 Watching: <b id="vCount">0</b></span>
+    <span id="pinBox" class="hidden">🔑 PIN: <b id="pin"></b></span>
+  </div>
+
+  <div class="card" style="margin-top:1rem">
+    <label class="row" style="padding:0">Link type
+      <select id="linkSel" style="max-width:65%"></select>
+    </label>
+    <p class="small muted" id="linkNote" style="margin:.4rem 0 0"></p>
+    <div class="warnbox small hidden" id="warnBox">
+      <b>Home Wi-Fi link:</b> the phone shows a security warning the first time.
+      On Android, tap <b>Advanced → Proceed</b>. On iPhone/iPad, tap <b>Show Details → visit this website</b>.
+      This link works only on your home Wi-Fi, and push notifications do not work on iPhone/iPad.
+    </div>
+  </div>
+
+  <div class="qr-grid" id="qrGrid">
+    <div class="card qr-card">
+      <div class="step">1</div>
+      <h2>Baby phone (camera)</h2>
+      <div class="qr" id="camQr"></div>
+      <ol class="how small">
+        <li>On the <b>old Android phone</b>, open the Camera app and point it at this code.</li>
+        <li>Tap the link. It opens in Chrome.</li>
+        <li>Tap <b>Start monitoring</b>, then tap <b>Allow</b> for the camera and the microphone.</li>
+        <li>Put the phone near the cot and connect the charger.</li>
+      </ol>
+    </div>
+    <div class="card qr-card">
+      <div class="step">2</div>
+      <h2>Your phone, iPad or tablet</h2>
+      <div class="qr" id="viewQr"></div>
+      <ol class="how small">
+        <li>Scan this code with each parent device.</li>
+        <li>Tap <b>Start watching</b>, then on the <b>Alerts</b> tab tap <b>Enable notifications</b>.</li>
+        <li>Add it to the home screen so you can open it with one tap.<br><span class="muted">iPhone/iPad: Share → Add to Home Screen. Android: ⋮ → Add to Home screen.</span></li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:1rem">
+    <div class="btn-row">
+      <a class="btn primary" id="openViewer" href="#">👀 Watch on this PC</a>
+      <button id="copyCam">Copy camera link</button>
+      <button id="copyView">Copy watch link</button>
+      <button id="resetBtn" class="danger hidden">Make new QR codes (signs out all devices)</button>
+    </div>
+    <p class="small muted" style="margin-bottom:0">
+      Keep this PC switched on with the Baby Monitor window open. Set the PC to never sleep.
+      If the internet link changes (after the PC restarts), scan the new codes again.
+      Treat these QR codes like a password. Anyone who scans them can watch.
+    </p>
+  </div>
+  <p class="small muted" id="err"></p>
+</div>
+
+<script>
+'use strict';
+let info = null, chosen = localStorage.getItem('bm-setup-link') || 'internet';
+const $ = s => document.querySelector(s);
+
+async function load() {
+  try {
+    const r = await fetch('/api/setup', { cache: 'no-store' });
+    if (r.status === 401) { location.href = '/login.html?next=/setup'; return; }
+    info = await r.json();
+    render();
+    $('#err').textContent = '';
+  } catch (e) { $('#err').textContent = 'Lost contact with the server. Is the Baby Monitor window still open?'; }
+}
+
+function render() {
+  const t = info.tunnel || {};
+  const tText = { on: 'ready', starting: 'starting…', downloading: 'downloading (first time only)…', restarting: 'reconnecting…', error: 'not available', off: 'off' }[t.state] || t.state;
+  $('#tState').textContent = tText + (t.error ? ' (' + t.error + ')' : '');
+  $('#tDot').className = 'dot ' + (t.state === 'on' ? 'ok' : t.state === 'error' ? 'bad' : 'warn');
+  $('#cState').textContent = info.cameraOnline ? 'online' : 'not connected yet';
+  $('#cDot').className = 'dot ' + (info.cameraOnline ? 'ok' : 'warn');
+  $('#vCount').textContent = info.viewers;
+  if (info.pin) { $('#pinBox').classList.remove('hidden'); $('#pin').textContent = info.pin; }
+  $('#resetBtn').classList.toggle('hidden', !info.admin);
+
+  const sel = $('#linkSel');
+  const opts = info.links.map(l => `<option value="${l.id}">${l.label}</option>`).join('');
+  if (sel.dataset.opts !== opts) { sel.innerHTML = opts; sel.dataset.opts = opts; }
+  if (!info.links.length) {
+    $('#qrGrid').classList.add('hidden');
+    $('#linkNote').textContent = 'Preparing links…';
+    return;
+  }
+  $('#qrGrid').classList.remove('hidden');
+  let link = info.links.find(l => l.id === chosen) || info.links[0];
+  sel.value = link.id;
+  $('#linkNote').textContent = link.warning
+    ? 'Works only on the same Wi-Fi as this PC.'
+    : 'Works everywhere: at home, at work, on mobile data. No warnings.';
+  $('#warnBox').classList.toggle('hidden', !link.warning);
+  if ($('#camQr').dataset.url !== link.cameraUrl) { $('#camQr').innerHTML = link.cameraQr; $('#camQr').dataset.url = link.cameraUrl; }
+  if ($('#viewQr').dataset.url !== link.viewerUrl) { $('#viewQr').innerHTML = link.viewerQr; $('#viewQr').dataset.url = link.viewerUrl; }
+  $('#openViewer').href = info.localViewer || '/viewer.html';
+  $('#copyCam').onclick = () => copy(link.cameraUrl);
+  $('#copyView').onclick = () => copy(link.viewerUrl);
+}
+
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); toast('Link copied'); } catch { prompt('Copy this link:', text); }
+}
+function toast(m) {
+  let el = document.getElementById('toast');
+  if (!el) { el = document.createElement('div'); el.id = 'toast'; document.body.appendChild(el); }
+  el.textContent = m; el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 2500);
+}
+
+$('#linkSel').onchange = e => { chosen = e.target.value; localStorage.setItem('bm-setup-link', chosen); render(); };
+$('#resetBtn').onclick = async () => {
+  if (!confirm('Make new QR codes? All devices are signed out. Then scan the new codes on each device again.')) return;
+  await fetch('/api/setup/reset', { method: 'POST' });
+  load();
+};
+load();
+setInterval(load, 4000);
+</script>
+</body>
+</html>

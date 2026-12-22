@@ -17,10 +17,20 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const os = require('os');
+const { spawn } = require('child_process');
 const { WebSocketServer } = require('ws');
+const QRCode = require('qrcode');
 
 let webpush = null;
 try { webpush = require('web-push'); } catch { /* optional */ }
+
+// Load .env (KEY=VALUE lines) without extra dependencies. Real env vars win.
+try {
+  for (const line of fs.readFileSync(path.join(__dirname, '.env'), 'utf8').split(/\r?\n/)) {
+    const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
+    if (m && !(m[1] in process.env) && m[2] !== '') process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
+  }
+} catch { /* no .env */ }
 
 // ---------------------------------------------------------------- config ---
 const ROOT = __dirname;
@@ -29,8 +39,10 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 const MEDIA_DIR = path.join(DATA_DIR, 'media');
 fs.mkdirSync(MEDIA_DIR, { recursive: true });
 
-const PORT = Number(process.env.PORT || 8080);
+const PORT = Number(process.env.PORT || 8080);              // http (this PC + internet tunnel)
+const HTTPS_PORT = Number(process.env.HTTPS_PORT || 8443);  // https for home Wi-Fi devices
 const HOST = process.env.HOST || '0.0.0.0';
+const REMOTE = (process.env.REMOTE || 'cloudflare').toLowerCase(); // 'cloudflare' or 'off'
 const MAX_UPLOAD_MB = Number(process.env.MAX_UPLOAD_MB || 300);
 const SESSION_DAYS = 30;
 const MAX_EVENTS = 200;
@@ -48,11 +60,12 @@ const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const config = readJson(CONFIG_FILE, {});
 let PIN = process.env.MONITOR_PIN || config.pin;
 if (!PIN) {
-  PIN = String(crypto.randomInt(100000, 1000000));
+  PIN = String(crypto.randomInt(10000000, 100000000));
   config.pin = PIN;
   writeJson(CONFIG_FILE, config);
-  console.log('\n  No MONITOR_PIN set - generated PIN: ' + PIN + '  (saved in data/config.json)\n');
 }
+// Secret inside the QR-code links: scanning one signs the device in without typing the PIN.
+if (!config.inviteKey) { config.inviteKey = crypto.randomBytes(24).toString('base64url'); writeJson(CONFIG_FILE, config); }
 if (String(PIN).length < 4) {
   console.error('MONITOR_PIN must be at least 4 characters.');
   process.exit(1);
@@ -114,6 +127,25 @@ function isAuthed(req) {
 }
 function isSecureReq(req) {
   return !!req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
+}
+function newSessionCookie(req) {
+  const token = crypto.randomBytes(32).toString('hex');
+  sessions.set(token, { pin: pinHash, expires: Date.now() + SESSION_DAYS * 864e5 });
+  saveSessions();
+  return `bm_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}` +
+    (isSecureReq(req) ? '; Secure' : '');
+}
+function safeEqual(a, b) {
+  const x = crypto.createHash('sha256').update(String(a)).digest();
+  const y = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(x, y);
+}
+/** True only for a browser on this PC itself (not via the internet tunnel). */
+function isLocalAdmin(req) {
+  const ip = req.socket.remoteAddress || '';
+  const loop = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+  return loop && !req.socket.encrypted && !req.headers['cf-connecting-ip'] && !req.headers['x-forwarded-for'] &&
+    /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.headers.host || '');
 }
 function clientIp(req) {
   const ip = req.socket.remoteAddress || '';
@@ -273,19 +305,48 @@ async function handle(req, res) {
     if (tooManyFails(ip)) return send(res, 429, { error: 'Too many attempts. Try again in 15 minutes.' });
     let pin = '';
     try { pin = String(JSON.parse((await readBody(req)).toString() || '{}').pin || ''); } catch { /* bad json */ }
-    const a = crypto.createHash('sha256').update(pin).digest();
-    const b = crypto.createHash('sha256').update(String(PIN)).digest();
-    if (!crypto.timingSafeEqual(a, b)) {
+    if (!safeEqual(pin, PIN)) {
       noteFail(ip);
       return send(res, 401, { error: 'Wrong PIN' });
     }
     loginFails.delete(ip);
-    const token = crypto.randomBytes(32).toString('hex');
-    sessions.set(token, { pin: pinHash, expires: Date.now() + SESSION_DAYS * 864e5 });
-    saveSessions();
-    const cookie = `bm_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}` +
-      (isSecureReq(req) ? '; Secure' : '');
-    return send(res, 200, { ok: true }, { 'Set-Cookie': cookie });
+    return send(res, 200, { ok: true }, { 'Set-Cookie': newSessionCookie(req) });
+  }
+
+  // QR-code link: /camera.html?k=<inviteKey> signs this device in, then removes the key from the address.
+  const k = url.searchParams.get('k');
+  if (k && req.method === 'GET' && !p.startsWith('/api/')) {
+    const ip = clientIp(req);
+    url.searchParams.delete('k');
+    const clean = p + (url.searchParams.toString() ? '?' + url.searchParams : '');
+    if (!tooManyFails(ip) && safeEqual(k, config.inviteKey)) {
+      res.writeHead(302, { Location: clean, 'Set-Cookie': newSessionCookie(req), 'Cache-Control': 'no-store' });
+      return res.end();
+    }
+    noteFail(ip);
+    res.writeHead(302, { Location: '/login.html?expired=1&next=' + encodeURIComponent(p) });
+    return res.end();
+  }
+
+  // Setup page with QR codes: open on the server PC (http://localhost:8080/setup) or when signed in.
+  if (p === '/setup' || p === '/setup.html' || p.startsWith('/api/setup')) {
+    const admin = isLocalAdmin(req);
+    if (!admin && !isAuthed(req)) {
+      if (p.startsWith('/api/')) return send(res, 401, { error: 'Login required' });
+      res.writeHead(302, { Location: '/login.html?next=/setup' });
+      return res.end();
+    }
+    if (p === '/api/setup' && req.method === 'GET') return send(res, 200, await setupInfo(admin), { 'Cache-Control': 'no-store' });
+    if (p === '/api/setup/reset' && req.method === 'POST') {
+      if (!admin) return send(res, 403, { error: 'Only on the server PC' });
+      config.inviteKey = crypto.randomBytes(24).toString('base64url');
+      writeJson(CONFIG_FILE, config);
+      sessions.clear(); saveSessions();
+      for (const ws of wss.clients) ws.close(4001, 'signed out');
+      return send(res, 200, { ok: true });
+    }
+    if (p.startsWith('/api/')) return send(res, 404, { error: 'Unknown API' });
+    return serveFile(req, res, path.join(PUBLIC_DIR, 'setup.html'), { 'Cache-Control': 'no-store' });
   }
 
   if (!PUBLIC_PATHS.has(p) && !isAuthed(req)) {
@@ -389,18 +450,138 @@ async function handle(req, res) {
 }
 
 // ----------------------------------------------------------- create server ---
-let server;
-const certFile = process.env.HTTPS_CERT || path.join(DATA_DIR, 'cert.pem');
-const keyFile = process.env.HTTPS_KEY || path.join(DATA_DIR, 'key.pem');
-const useHttps = process.env.HTTPS !== '0' && fs.existsSync(certFile) && fs.existsSync(keyFile);
 const requestHandler = (req, res) => handle(req, res).catch(err => {
   console.error(err);
   if (!res.headersSent) send(res, 500, 'Server error');
 });
-if (useHttps) {
-  server = https.createServer({ cert: fs.readFileSync(certFile), key: fs.readFileSync(keyFile) }, requestHandler);
-} else {
-  server = http.createServer(requestHandler);
+const server = http.createServer(requestHandler);
+let httpsServer = null;
+
+/** Home-network IPv4 addresses, most likely Wi-Fi/LAN first (virtual adapters last). */
+function lanIps() {
+  const ips = [];
+  for (const [name, list] of Object.entries(os.networkInterfaces())) {
+    for (const a of list || []) {
+      if (a.family !== 'IPv4' || a.internal || a.address.startsWith('169.254.')) continue;
+      const virtual = /vEthernet|VirtualBox|VMware|WSL|Hyper-V|docker|br-|veth|tailscale|zerotier/i.test(name);
+      const rank = virtual ? 9 : a.address.startsWith('192.168.') ? 0 : a.address.startsWith('10.') ? 1 : 2;
+      ips.push({ ip: a.address, rank });
+    }
+  }
+  const real = ips.filter(x => x.rank < 9);
+  return (real.length ? real : ips).sort((x, y) => x.rank - y.rank).map(x => x.ip);
+}
+
+/** Self-signed certificate for https://<lan-ip>:8443 - made automatically, renewed when the IP changes. */
+async function loadOrCreateCert() {
+  const certFile = process.env.HTTPS_CERT || path.join(DATA_DIR, 'cert.pem');
+  const keyFile = process.env.HTTPS_KEY || path.join(DATA_DIR, 'key.pem');
+  const ips = lanIps();
+  if (fs.existsSync(certFile) && fs.existsSync(keyFile)) {
+    if (process.env.HTTPS_CERT) return { cert: fs.readFileSync(certFile), key: fs.readFileSync(keyFile) };
+    try {
+      const x = new crypto.X509Certificate(fs.readFileSync(certFile));
+      const fresh = new Date(x.validTo) > new Date(Date.now() + 30 * 864e5);
+      if (fresh && ips.every(ip => (x.subjectAltName || '').includes(ip))) {
+        return { cert: fs.readFileSync(certFile), key: fs.readFileSync(keyFile) };
+      }
+    } catch { /* regenerate */ }
+  }
+  const selfsigned = require('selfsigned');
+  const altNames = [{ type: 2, value: 'localhost' }, { type: 7, ip: '127.0.0.1' }, ...ips.map(ip => ({ type: 7, ip }))];
+  const pems = await selfsigned.generate([{ name: 'commonName', value: 'Baby Monitor' }],
+    { days: 825, keySize: 2048, algorithm: 'sha256', extensions: [{ name: 'subjectAltName', altNames }] });
+  fs.writeFileSync(certFile, pems.cert); fs.writeFileSync(keyFile, pems.private);
+  return { cert: pems.cert, key: pems.private };
+}
+
+// ------------------------------------------------- internet link (tunnel) ---
+// Free Cloudflare quick tunnel: gives a public https:// address with a valid certificate,
+// so phones work from anywhere without warnings. cloudflared is downloaded automatically.
+let publicUrl = process.env.PUBLIC_URL ? process.env.PUBLIC_URL.replace(/\/$/, '') : null;
+const tunnel = { state: REMOTE === 'off' ? 'off' : 'starting', error: null };
+const children = new Set();
+
+async function findCloudflared() {
+  const exe = process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
+  const local = path.join(DATA_DIR, 'bin', exe);
+  if (fs.existsSync(local)) return local;
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    if (dir && fs.existsSync(path.join(dir, exe))) return path.join(dir, exe);
+  }
+  const assets = {
+    win32: { x64: 'cloudflared-windows-amd64.exe', arm64: 'cloudflared-windows-amd64.exe', ia32: 'cloudflared-windows-386.exe' },
+    linux: { x64: 'cloudflared-linux-amd64', arm64: 'cloudflared-linux-arm64', arm: 'cloudflared-linux-arm' },
+  };
+  const asset = (assets[process.platform] || {})[process.arch];
+  if (!asset) throw new Error('Please install cloudflared (https://github.com/cloudflare/cloudflared) and restart');
+  tunnel.state = 'downloading';
+  console.log('  Downloading cloudflared for the internet link (first time only)…');
+  const res = await fetch('https://github.com/cloudflare/cloudflared/releases/latest/download/' + asset);
+  if (!res.ok) throw new Error('Download failed (' + res.status + ')');
+  fs.mkdirSync(path.dirname(local), { recursive: true });
+  fs.writeFileSync(local + '.part', Buffer.from(await res.arrayBuffer()));
+  fs.renameSync(local + '.part', local);
+  fs.chmodSync(local, 0o755);
+  return local;
+}
+
+async function startTunnel() {
+  if (REMOTE === 'off') return;
+  let bin;
+  try { bin = await findCloudflared(); } catch (e) {
+    tunnel.state = 'error'; tunnel.error = e.message;
+    console.warn('  Internet link unavailable: ' + e.message + ' (retrying in 60 s)');
+    return setTimeout(startTunnel, 60000);
+  }
+  const token = process.env.CLOUDFLARE_TUNNEL_TOKEN;
+  const args = token
+    ? ['tunnel', '--no-autoupdate', 'run', '--token', token]
+    : ['tunnel', '--no-autoupdate', '--url', `http://localhost:${PORT}`];
+  tunnel.state = 'starting'; tunnel.error = null;
+  const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  children.add(child);
+  const onData = d => {
+    const text = d.toString();
+    const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(text);
+    if (m && !token && publicUrl !== m[0]) {
+      publicUrl = m[0]; tunnel.state = 'on';
+      console.log('  Internet link : ' + publicUrl);
+    }
+    if (token && /Registered tunnel connection/i.test(text)) tunnel.state = 'on';
+  };
+  child.stdout.on('data', onData);
+  child.stderr.on('data', onData);
+  child.on('error', e => { tunnel.state = 'error'; tunnel.error = e.message; });
+  child.on('exit', () => {
+    children.delete(child);
+    if (!process.env.PUBLIC_URL) publicUrl = null;
+    tunnel.state = 'restarting';
+    setTimeout(startTunnel, 5000);
+  });
+}
+
+async function qrSvg(text) {
+  return QRCode.toString(text, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#000', light: '#fff' } });
+}
+
+async function setupInfo(admin) {
+  const key = encodeURIComponent(config.inviteKey);
+  const bases = [];
+  if (publicUrl) bases.push({ id: 'internet', label: 'Anywhere (internet link)', base: publicUrl, warning: false });
+  if (httpsServer) {
+    for (const ip of lanIps()) bases.push({ id: 'home-' + ip, label: `Home Wi-Fi only (${ip})`, base: `https://${ip}:${HTTPS_PORT}`, warning: true });
+  }
+  const links = [];
+  for (const b of bases) {
+    const cameraUrl = `${b.base}/camera.html?k=${key}`, viewerUrl = `${b.base}/viewer.html?k=${key}`;
+    links.push({ ...b, cameraUrl, viewerUrl, cameraQr: await qrSvg(cameraUrl), viewerQr: await qrSvg(viewerUrl) });
+  }
+  return {
+    admin, links, tunnel, cameraOnline: !!camera, viewers: viewers.size,
+    pin: admin ? PIN : null,
+    localViewer: admin ? `/viewer.html?k=${key}` : null,
+  };
 }
 
 // -------------------------------------------------------------- websocket ---
@@ -421,7 +602,7 @@ function snapshotViewerIds() {
   return [...viewers.values()].filter(v => v.snapshot).map(v => v.id);
 }
 
-server.on('upgrade', (req, socket, head) => {
+function onUpgrade(req, socket, head) {
   const url = new URL(req.url, 'http://x');
   if (url.pathname !== '/ws' || !isAuthed(req)) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
@@ -444,7 +625,8 @@ server.on('upgrade', (req, socket, head) => {
     ws.on('pong', () => { ws.isAlive = true; });
     if (ws.role === 'camera') onCamera(ws); else onViewer(ws);
   });
-});
+}
+server.on('upgrade', onUpgrade);
 
 function onCamera(ws) {
   if (camera) { sendWs(camera, { type: 'replaced' }); camera.close(4000, 'replaced'); }
@@ -548,18 +730,50 @@ setInterval(() => {
   }
 }, 25000);
 
-server.listen(PORT, HOST, () => {
-  const proto = useHttps ? 'https' : 'http';
-  console.log(`Baby Monitor running (${proto})`);
-  console.log(`  This device : ${proto}://localhost:${PORT}`);
-  for (const list of Object.values(os.networkInterfaces())) {
-    for (const a of list || []) {
-      if (a.family === 'IPv4' && !a.internal) console.log(`  Network     : ${proto}://${a.address}:${PORT}`);
+function openBrowser(url) {
+  const cmd = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
+    : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+  try { spawn(cmd[0], cmd[1], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* no browser */ }
+}
+
+async function main() {
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(PORT, HOST, resolve); });
+  if (process.env.HTTPS !== '0') {
+    try {
+      httpsServer = https.createServer(await loadOrCreateCert(), requestHandler);
+      httpsServer.on('upgrade', onUpgrade);
+      await new Promise((resolve, reject) => { httpsServer.once('error', reject); httpsServer.listen(HTTPS_PORT, HOST, resolve); });
+    } catch (e) {
+      console.warn('  Home Wi-Fi https link unavailable: ' + e.message);
+      httpsServer = null;
     }
   }
-  console.log(`  Web Push    : ${webpush ? 'available (needs HTTPS)' : 'not installed'}`);
-  console.log(`  ntfy alerts : ${NTFY_TOPIC ? NTFY_SERVER + '/' + NTFY_TOPIC : 'off (set NTFY_TOPIC)'}`);
+  const setupUrl = `http://localhost:${PORT}/setup`;
+  console.log('');
+  console.log('  ==============================================');
+  console.log('   Baby Monitor is running');
+  console.log(`   Setup page (QR codes): ${setupUrl}`);
+  console.log(`   PIN: ${PIN}`);
+  console.log('  ==============================================');
+  console.log(`  Web Push      : ${webpush ? 'available' : 'not installed'}`);
+  console.log(`  ntfy alerts   : ${NTFY_TOPIC ? NTFY_SERVER + '/' + NTFY_TOPIC : 'off'}`);
+  if (httpsServer) for (const ip of lanIps()) console.log(`  Home Wi-Fi    : https://${ip}:${HTTPS_PORT}`);
+  if (REMOTE === 'off') console.log('  Internet link : off (REMOTE=off)');
+  else console.log('  Internet link : starting…');
+  if (process.env.OPEN_BROWSER === '1') openBrowser(setupUrl);
+  startTunnel();
+}
+main().catch(e => {
+  if (e.code === 'EADDRINUSE') console.error(`\nPort ${e.port || PORT} is already in use - is the Baby Monitor already running?\n`);
+  else console.error(e);
+  process.exit(1);
 });
 
-process.on('SIGINT', () => { writeJson(EVENTS_FILE, events); process.exit(0); });
-process.on('SIGTERM', () => { writeJson(EVENTS_FILE, events); process.exit(0); });
+function shutdown() {
+  for (const c of children) { try { c.kill(); } catch { /* ignore */ } }
+  try { writeJson(EVENTS_FILE, events); } catch { /* ignore */ }
+  process.exit(0);
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+process.on('exit', () => { for (const c of children) { try { c.kill(); } catch { /* ignore */ } } });

@@ -10,13 +10,14 @@
 <div class="center-page">
   <form class="card" id="f" style="width:100%;max-width:360px">
     <h1>👶 Baby Monitor</h1>
-    <p class="muted">Enter the PIN shown when the server started.</p>
+    <p class="muted" id="intro">Enter the PIN, or scan the QR code on the setup page of the Baby Monitor PC.</p>
     <input id="pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN" required style="width:100%;font-size:1.3rem;text-align:center;letter-spacing:.3em">
     <p id="err" style="color:var(--bad);min-height:1.4em"></p>
     <button class="primary big" style="width:100%">Sign in</button>
   </form>
 </div>
 <script>
+if (new URLSearchParams(location.search).get('expired')) document.getElementById('intro').textContent = 'This QR link is no longer valid. Scan the new QR code on the Baby Monitor PC (http://localhost:8080/setup), or enter the PIN.';
 document.getElementById('f').onsubmit = async e => {
   e.preventDefault();
   const err = document.getElementById('err'); err.textContent = '';

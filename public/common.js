@@ -34,6 +34,8 @@ const BM = {
       ws.onclose = e => {
         handlers.close && handlers.close(e);
         if (closedByUs || e.code === 4000) return;
+        // Signed out (e.g. new QR codes were made)? BM.api sends the user to the sign-in page.
+        if (e.code === 4001 || delay >= 4000) BM.api('/api/config').catch(() => {});
         setTimeout(go, delay); delay = Math.min(delay * 2, 15000);
       };
     }
