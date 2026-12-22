@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Baby Monitor</title>
+<link rel="stylesheet" href="/style.css"><link rel="icon" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0f1420"><meta name="apple-mobile-web-app-capable" content="yes">
+</head>
+<body>
+<div class="center-page">
+  <div class="choice">
+    <h1>👶 Baby Monitor</h1>
+    <a class="card" href="/viewer.html">
+      <div class="emoji">👀</div>
+      <h2>Watch baby</h2>
+      <div class="muted">Use this on your phone, iPad, tablet or computer. Live video, listen, talk, alerts and lullabies.</div>
+    </a>
+    <a class="card" href="/camera.html">
+      <div class="emoji">📷</div>
+      <h2>Be the baby camera</h2>
+      <div class="muted">Open this on the old Android phone placed near the baby. Keep it plugged in and on this page.</div>
+    </a>
+    <div class="btn-row">
+      <button id="logout">Sign out</button>
+    </div>
+  </div>
+</div>
+<script>
+document.getElementById('logout').onclick = async () => { await fetch('/api/logout', { method: 'POST' }); location.href = '/login.html'; };
+</script>
+</body>
+</html>

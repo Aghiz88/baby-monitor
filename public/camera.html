@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Baby Monitor - Camera</title>
+<link rel="stylesheet" href="/style.css"><link rel="icon" href="/icon.svg">
+<meta name="theme-color" content="#0f1420">
+</head>
+<body class="camera">
+
+<div class="start-overlay" id="startOverlay">
+  <div class="card" style="max-width:420px;width:100%">
+    <h1>📷 Baby camera</h1>
+    <p class="muted">Place this phone near the baby, plugged into a charger. Allow camera and microphone when asked.</p>
+    <div class="field"><span>Camera</span>
+      <select id="startCamera" style="width:100%"><option value="environment">Back camera</option><option value="user">Front camera</option></select>
+    </div>
+    <p id="startErr" style="color:var(--bad)"></p>
+    <button class="primary big" id="startBtn" style="width:100%">Start monitoring</button>
+    <p class="small muted" id="secureWarn"></p>
+  </div>
+</div>
+
+<div class="cam">
+  <div class="stage" id="stage">
+    <video id="video" autoplay playsinline muted></video>
+    <canvas class="overlay" id="overlay"></canvas>
+    <div class="badge"><span class="dot" id="connDot"></span><span id="connText">Connecting…</span></div>
+    <div class="badge right"><span>👀</span><span id="viewerCount">0</span></div>
+  </div>
+  <div class="bar">
+    <span class="state-pill calm" id="statePill">Calm</span>
+    <div class="grow">
+      <div class="levels" style="margin:0">
+        <span class="small">Motion</span><div class="meter"><i id="motionMeter"></i><b id="motionMark"></b></div>
+        <span class="small">Sound</span><div class="meter"><i id="soundMeter"></i><b id="soundMark"></b></div>
+      </div>
+    </div>
+    <button id="switchBtn" title="Switch camera">🔄</button>
+    <button id="torchBtn" title="Torch" class="hidden">🔦</button>
+    <button id="dimBtn" title="Dark screen">🌙</button>
+    <button id="settingsBtn" title="Settings">⚙️</button>
+  </div>
+
+  <div class="panel hidden" id="panel">
+    <div class="btn-row" style="justify-content:space-between"><h2>Settings</h2><button id="closePanel">✕</button></div>
+
+    <h3>Baby zone (where to look for movement)</h3>
+    <div class="grid2">
+      <button data-zone="full">Full view</button>
+      <button data-zone="auto">Auto detect</button>
+      <button data-zone="draw">Draw zone</button>
+      <button data-zone="enter">Enter values</button>
+    </div>
+    <div id="zoneEnter" class="hidden card" style="margin-top:.5rem">
+      <div class="small muted">Percent of the picture (0-100)</div>
+      <div class="grid2">
+        <label>Left <input type="number" id="zx" min="0" max="100" style="width:100%"></label>
+        <label>Top <input type="number" id="zy" min="0" max="100" style="width:100%"></label>
+        <label>Width <input type="number" id="zw" min="5" max="100" style="width:100%"></label>
+        <label>Height <input type="number" id="zh" min="5" max="100" style="width:100%"></label>
+      </div>
+      <button class="primary" id="zoneApply" style="margin-top:.5rem;width:100%">Apply zone</button>
+    </div>
+    <p class="small muted" id="zoneInfo"></p>
+
+    <h3>Detection</h3>
+    <label class="row">Motion detection <input type="checkbox" id="s_detectionOn"></label>
+    <div class="field"><span>Motion sensitivity <b id="v_sensitivity"></b></span><input type="range" id="s_sensitivity" min="1" max="100"></div>
+    <div class="field"><span>Sound alert level <b id="v_soundThreshold"></b></span><input type="range" id="s_soundThreshold" min="5" max="100"></div>
+    <div class="field"><span>"Awake" = moving for <b id="v_awakeWindow"></b> s</span><input type="range" id="s_awakeWindow" min="10" max="180" step="5"></div>
+
+    <h3>Alerts</h3>
+    <label class="row">Alert on movement <input type="checkbox" id="s_alertMotion"></label>
+    <label class="row">Alert when awake <input type="checkbox" id="s_alertAwake"></label>
+    <label class="row">Alert on sound / crying <input type="checkbox" id="s_alertSound"></label>
+    <label class="row">Alert if baby leaves the zone <input type="checkbox" id="s_alertNoBaby"></label>
+    <div class="field"><span>Wait between alerts <b id="v_cooldown"></b> s</span><input type="range" id="s_cooldown" min="10" max="600" step="10"></div>
+
+    <h3>Phone</h3>
+    <div class="field"><span>Video quality</span>
+      <select id="s_quality" style="width:100%"><option value="low">Low (slow network)</option><option value="medium">Medium</option><option value="high">High</option></select>
+    </div>
+    <p class="small muted" id="batteryInfo"></p>
+    <button id="reloadBtn" style="width:100%">Restart camera</button>
+  </div>
+</div>
+
+<div class="screen-dim hidden" id="dim"><span id="dimClock"></span></div>
+
+<div class="media-layer hidden" id="mediaLayer">
+  <div class="night hidden" id="night"><div class="moon"></div></div>
+  <video id="mediaVideo" playsinline></video>
+  <div id="ytHolder" style="position:absolute;inset:0" class="hidden"></div>
+  <div class="title" id="mediaTitle"></div>
+  <button class="close" id="mediaClose">✕</button>
+</div>
+
+<audio id="talkAudio" autoplay></audio>
+
+<script src="/motion.js"></script>
+<script src="/common.js"></script>
+<script src="/sounds.js"></script>
+<script src="/camera.js"></script>
+</body>
+</html>

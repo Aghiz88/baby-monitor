@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Baby Monitor - Watch</title>
+<link rel="stylesheet" href="/style.css"><link rel="icon" href="/icon.svg"><link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon.svg">
+<meta name="theme-color" content="#0f1420"><meta name="apple-mobile-web-app-capable" content="yes">
+</head>
+<body>
+
+<div class="start-overlay" id="tapOverlay">
+  <div class="card" style="max-width:380px">
+    <h1>👶 Baby Monitor</h1>
+    <p class="muted">Tap to start. This lets the page play the baby's sound and the alarm.</p>
+    <button class="primary big" id="tapBtn" style="width:100%">Start watching</button>
+  </div>
+</div>
+
+<div class="alert-banner hidden" id="alertBanner">
+  <span id="alertText"></span>
+  <button id="alertOk">OK</button>
+</div>
+
+<div class="viewer">
+  <div class="main">
+    <div class="stage" id="stage">
+      <video id="video" autoplay playsinline muted></video>
+      <img class="snap hidden" id="snap" alt="">
+      <canvas class="overlay" id="overlay"></canvas>
+      <div class="badge"><span class="dot" id="connDot"></span><span id="connText">Connecting…</span></div>
+      <div class="badge right"><span class="state-pill" id="statePill">-</span></div>
+      <div class="center-msg" id="centerMsg">Connecting…</div>
+    </div>
+
+    <div class="controls">
+      <button id="listenBtn"><span class="i">🔇</span><span>Listen</span></button>
+      <button id="talkBtn"><span class="i">🎤</span><span>Talk</span></button>
+      <button id="switchBtn"><span class="i">🔄</span><span>Camera</span></button>
+      <button id="torchBtn" disabled><span class="i">🔦</span><span>Light</span></button>
+      <button id="snapBtn"><span class="i">📸</span><span>Photo</span></button>
+      <button id="nightBtn"><span class="i">🌙</span><span>Brighten</span></button>
+      <button id="drawBtn"><span class="i">✏️</span><span>Draw zone</span></button>
+      <button id="fsBtn"><span class="i">⛶</span><span>Full screen</span></button>
+    </div>
+
+    <div class="levels">
+      <span>Motion</span><div class="meter"><i id="motionMeter"></i><b style="left:50%"></b></div>
+      <span>Sound</span><div class="meter"><i id="soundMeter"></i><b id="soundMark"></b></div>
+    </div>
+    <p class="small muted" id="camInfo"></p>
+  </div>
+
+  <div class="side">
+    <div class="tabs">
+      <button data-tab="alerts" class="active">🔔 Alerts</button>
+      <button data-tab="detect">🎯 Detection</button>
+      <button data-tab="media">🎵 Music</button>
+      <button data-tab="more">⚙️ More</button>
+    </div>
+
+    <!-- Alerts -->
+    <section class="card" data-panel="alerts">
+      <div class="btn-row" style="margin-bottom:.6rem">
+        <button id="notifyBtn" class="primary">Enable notifications</button>
+        <button id="testAlarm">Test alarm</button>
+      </div>
+      <p class="small muted" id="notifyInfo"></p>
+      <label class="row">Alarm sound on this device <input type="checkbox" id="l_alarm" checked></label>
+      <label class="row">Vibrate on this device <input type="checkbox" id="l_vibrate" checked></label>
+      <div class="btn-row" style="justify-content:space-between;margin:.6rem 0 .4rem">
+        <h3 style="margin:0">Recent activity</h3>
+        <button id="clearEvents" class="small">Clear</button>
+      </div>
+      <div class="events" id="events"><p class="muted small">No activity yet.</p></div>
+    </section>
+
+    <!-- Detection -->
+    <section class="card hidden" data-panel="detect">
+      <h3>Baby zone</h3>
+      <div class="grid2">
+        <button data-zone="full">Full view</button>
+        <button data-zone="auto">Auto detect baby</button>
+        <button data-zone="draw">Draw on video</button>
+        <button data-zone="enter">Enter values</button>
+      </div>
+      <div id="zoneEnter" class="hidden" style="margin-top:.5rem">
+        <div class="small muted">Percent of the picture (0-100)</div>
+        <div class="grid2">
+          <label>Left <input type="number" id="zx" min="0" max="100" style="width:100%"></label>
+          <label>Top <input type="number" id="zy" min="0" max="100" style="width:100%"></label>
+          <label>Width <input type="number" id="zw" min="5" max="100" style="width:100%"></label>
+          <label>Height <input type="number" id="zh" min="5" max="100" style="width:100%"></label>
+        </div>
+        <button class="primary" id="zoneApply" style="margin-top:.5rem;width:100%">Apply zone</button>
+      </div>
+      <p class="small muted" id="zoneInfo"></p>
+
+      <h3>Detection</h3>
+      <label class="row">Motion detection <input type="checkbox" data-s="detectionOn"></label>
+      <div class="field"><span>Motion sensitivity <b data-v="sensitivity"></b></span><input type="range" data-s="sensitivity" min="1" max="100"></div>
+      <div class="field"><span>Sound alert level <b data-v="soundThreshold"></b></span><input type="range" data-s="soundThreshold" min="5" max="100"></div>
+      <div class="field"><span>"Awake" = moving for <b data-v="awakeWindow"></b> s</span><input type="range" data-s="awakeWindow" min="10" max="180" step="5"></div>
+
+      <h3>Send alerts for</h3>
+      <label class="row">Any movement <input type="checkbox" data-s="alertMotion"></label>
+      <label class="row">Baby awake (lots of movement) <input type="checkbox" data-s="alertAwake"></label>
+      <label class="row">Sound / crying <input type="checkbox" data-s="alertSound"></label>
+      <label class="row">Baby leaves the zone (auto zone) <input type="checkbox" data-s="alertNoBaby"></label>
+      <div class="field"><span>Wait between alerts <b data-v="cooldown"></b> s</span><input type="range" data-s="cooldown" min="10" max="600" step="10"></div>
+    </section>
+
+    <!-- Media -->
+    <section class="card hidden" data-panel="media">
+      <div id="nowPlaying" class="card hidden" style="margin-bottom:.8rem;background:var(--panel2)">
+        <div class="small muted">Now playing on the camera phone</div>
+        <div id="npTitle" style="font-weight:600;margin:.2rem 0 .5rem"></div>
+        <div class="btn-row">
+          <button id="npPause">⏸ Pause</button>
+          <button id="npStop" class="danger">⏹ Stop</button>
+        </div>
+      </div>
+      <div class="field"><span>Volume <b id="volVal"></b></span><input type="range" id="vol" min="0" max="100"></div>
+      <label class="row">Show on the camera phone screen <input type="checkbox" id="onScreen" checked></label>
+      <label class="row">Camera phone screen
+        <select id="screenMode"><option value="on">On</option><option value="dim">Dark</option></select>
+      </label>
+
+      <h3>Soothing sounds (built in)</h3>
+      <div class="list" id="builtinList"></div>
+
+      <h3 style="margin-top:1rem">Your songs & videos</h3>
+      <div class="list" id="libList"></div>
+      <div class="btn-row" style="margin-top:.5rem">
+        <label class="btn">⬆️ Upload file<input type="file" id="upload" accept="audio/*,video/*" hidden></label>
+        <span class="small muted" id="uploadInfo"></span>
+      </div>
+
+      <h3 style="margin-top:1rem">Play from a link</h3>
+      <div class="small muted">A YouTube link, or a direct link to an mp3 / mp4 file.</div>
+      <div class="btn-row" style="margin-top:.4rem">
+        <input id="urlIn" type="url" placeholder="https://…" style="flex:1;min-width:0">
+        <button id="urlPlay" class="primary">Play</button>
+      </div>
+    </section>
+
+    <!-- More -->
+    <section class="card hidden" data-panel="more">
+      <label class="row">Camera <select id="camSelect" style="max-width:60%"></select></label>
+      <label class="row">Video quality
+        <select data-s="quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select>
+      </label>
+      <label class="row">Low-data picture mode (no sound) <input type="checkbox" id="forceSnap"></label>
+      <label class="row">Keep this screen on <input type="checkbox" id="keepOn"></label>
+      <div class="btn-row" style="margin-top:.6rem">
+        <button id="restartCam">Restart camera</button>
+        <button id="logout">Sign out</button>
+      </div>
+      <p class="small muted" id="secureInfo" style="margin-top:.8rem"></p>
+    </section>
+  </div>
+</div>
+
+<script src="/common.js"></script>
+<script src="/sounds.js"></script>
+<script src="/viewer.js"></script>
+</body>
+</html>
