@@ -28,11 +28,22 @@ $('#tapBtn').onclick = () => {
   if (local.keepOn) keepScreenOn(true);
 };
 
+// Opened from the fixed address? The internet link changes when the baby phone restarts,
+// so after a long disconnect go back to the fixed address, which finds the new link.
+const doorParam = new URLSearchParams(location.search).get('door');
+if (doorParam && /^https:\/\//.test(doorParam)) sessionStorage.setItem('bm-door', doorParam);
+const DOOR = sessionStorage.getItem('bm-door');
+let doorTimer = null;
+function watchLink(up) {
+  if (up) { clearTimeout(doorTimer); doorTimer = null; return; }
+  if (DOOR && !doorTimer) doorTimer = setTimeout(() => { location.href = DOOR; }, 30000);
+}
+
 async function init() {
   await BM.loadConfig();
   ws = BM.connect('viewer', {
-    open() { setConn('warn', 'Connected to server'); },
-    close() { setConn('bad', 'Reconnecting to server…'); closePc(); },
+    open() { setConn('warn', 'Connected to server'); watchLink(true); },
+    close() { setConn('bad', 'Reconnecting to server…'); closePc(); watchLink(false); },
     message: onMessage,
   });
   renderBuiltins();
@@ -316,6 +327,14 @@ function urlB64ToUint8(b64) {
   return Uint8Array.from(raw, c => c.charCodeAt(0));
 }
 function updateNotifyInfo() {
+  if (DOOR) {
+    // Opened from the fixed address: alerts are set there, so they keep working when the link changes.
+    $('#notifyTitle').textContent = 'Alerts';
+    $('#notifyInfo').textContent = 'Alerts for this device are set on the Baby Monitor start page, so they keep working when the baby phone restarts.';
+    $('#notifyBtn').textContent = 'Alert settings';
+    $('#notifyBtn').className = 'ghost';
+    return;
+  }
   const info = [];
   const canPush = window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && BM.config && BM.config.vapidPublicKey;
   const on = !!localStorage.getItem('bm-push');
@@ -330,6 +349,7 @@ function updateNotifyInfo() {
   $('#notifyBtn').className = on ? 'ghost' : 'primary';
 }
 $('#notifyBtn').onclick = async () => {
+  if (DOOR) { location.href = DOOR + '#stay'; return; }
   try {
     if (localStorage.getItem('bm-push')) {
       const reg = await navigator.serviceWorker.getRegistration();

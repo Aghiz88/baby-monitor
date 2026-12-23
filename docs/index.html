@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#16152b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Baby Monitor">
+<meta name="referrer" content="no-referrer">
+<title>Baby Monitor</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+  :root {
+    --night: #16152b; --dusk: #201e3b; --dusk2: #2a2750; --haze: #3a3666;
+    --moon: #ece7f6; --mist: #a6a1c8; --lamp: #f5b971; --lamp-ink: #2b1a05;
+    --sage: #7fcaa8; --honey: #f2c96b; --rose: #f07a8c;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--night); color: var(--moon);
+    font-family: ui-rounded, "SF Pro Rounded", Nunito, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
+  body { min-height: 100dvh; display: grid; place-items: center; padding: max(1.2rem, env(safe-area-inset-top)) 1.2rem 1.6rem; }
+  main { width: 100%; max-width: 26rem; text-align: center; }
+  .moon { width: 5.5rem; height: 5.5rem; margin: 0 auto 1.2rem; border-radius: 50%;
+    background: radial-gradient(circle at 36% 34%, #fff6e4 0 30%, var(--lamp) 70%);
+    box-shadow: 0 0 0 .8rem rgba(245,185,113,.08), 0 0 3rem rgba(245,185,113,.35); }
+  .moon.wait { animation: breathe 2.6s ease-in-out infinite; }
+  @keyframes breathe { 50% { box-shadow: 0 0 0 1.2rem rgba(245,185,113,.05), 0 0 4rem rgba(245,185,113,.2); } }
+  @media (prefers-reduced-motion: reduce) { .moon.wait { animation: none; } }
+  h1 { font-size: 1.55rem; margin: 0 0 .5rem; font-weight: 700; }
+  p { color: var(--mist); line-height: 1.5; margin: 0 0 1rem; }
+  .card { background: var(--dusk); border: 1px solid var(--dusk2); border-radius: 1.2rem; padding: 1.1rem; margin-top: 1.2rem; text-align: left; }
+  .card h2 { font-size: 1.05rem; margin: 0 0 .35rem; }
+  .card p { font-size: .92rem; margin-bottom: .8rem; }
+  button, .btn { font: inherit; font-weight: 650; font-size: 1.05rem; min-height: 3.2rem; width: 100%;
+    border-radius: 999px; border: 1px solid var(--haze); background: var(--dusk2); color: var(--moon);
+    cursor: pointer; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; padding: 0 1.2rem; }
+  button.primary, .btn.primary { background: var(--lamp); color: var(--lamp-ink); border-color: transparent; }
+  button.ghost { background: transparent; }
+  button + button, .btn + button { margin-top: .6rem; }
+  button:focus-visible, .btn:focus-visible, input:focus-visible { outline: 3px solid var(--lamp); outline-offset: 3px; }
+  button:disabled { opacity: .55; cursor: default; }
+  .ok { color: var(--sage); }
+  .err { color: var(--rose); min-height: 1.2em; font-size: .92rem; margin-top: .8rem; }
+  ol { color: var(--mist); padding-left: 1.2rem; margin: 0 0 .8rem; line-height: 1.55; font-size: .92rem; }
+  ol b { color: var(--moon); }
+  input { width: 100%; min-height: 3rem; border-radius: .8rem; border: 1px solid var(--haze); background: var(--night);
+    color: var(--moon); font: inherit; padding: 0 .9rem; margin-bottom: .6rem; }
+  .hidden { display: none !important; }
+  small { color: var(--mist); }
+</style>
+</head>
+<body>
+<main>
+  <div class="moon wait" id="moon" aria-hidden="true"></div>
+  <h1 id="title">Baby Monitor</h1>
+  <p id="sub">Finding the baby phone…</p>
+
+  <!-- Not paired yet -->
+  <div class="card hidden" id="pairCard">
+    <h2>Connect this device</h2>
+    <p>On the baby phone, open the Baby Monitor app, tap the settings button, then <b>Show parent QR codes</b>. Scan the code with this device.</p>
+    <p>Or paste the link here:</p>
+    <input id="pasteIn" placeholder="https://…#t=…&amp;k=…" autocomplete="off" aria-label="Parent link">
+    <button class="primary" id="pasteBtn">Connect</button>
+  </div>
+
+  <!-- Paired: watch and alerts -->
+  <div id="readyBox" class="hidden">
+    <a class="btn primary" id="watchBtn" href="#">Watch the baby</a>
+  </div>
+  <div class="card hidden" id="alertCard">
+    <h2 id="alertTitle">Get alerts on this device</h2>
+    <p id="alertText">Get a notification when the baby wakes or moves, even when this page is closed.</p>
+    <ol id="iosSteps" class="hidden">
+      <li>Tap the <b>Share</b> button in Safari.</li>
+      <li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>
+      <li>Open <b>Baby Monitor</b> from the home screen and turn on alerts there.</li>
+    </ol>
+    <button class="primary" id="alertBtn">Turn on alerts</button>
+    <button class="ghost" id="skipBtn">Not now</button>
+  </div>
+  <p class="err" id="err" role="alert"></p>
+</main>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const RELAY = 'https://ntfy.sh';
+const STORE = 'bm-door';
+
+// The secret topic and key come from the QR code, after the # (never sent to any server).
+const hash = new URLSearchParams(location.hash.slice(1));
+const stay = hash.has('stay');
+let cfg = null;
+try { cfg = JSON.parse(localStorage.getItem(STORE) || 'null'); } catch { /* none */ }
+if (hash.get('t') && hash.get('k')) {
+  cfg = { t: hash.get('t'), k: hash.get('k') };
+  localStorage.setItem(STORE, JSON.stringify(cfg));
+}
+const homeUrl = location.origin + location.pathname;
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const canPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+let monitorUrl = null, retryTimer = null;
+
+function say(title, sub, waiting) {
+  $('#title').textContent = title;
+  $('#sub').textContent = sub;
+  $('#moon').classList.toggle('wait', !!waiting);
+}
+
+/** Newest internet link that the baby phone posted to its secret topic. */
+async function latestLink() {
+  const r = await fetch(`${RELAY}/${encodeURIComponent(cfg.t)}/json?poll=1&since=12h`, { cache: 'no-store' });
+  if (!r.ok) throw new Error('relay ' + r.status);
+  let url = null;
+  for (const line of (await r.text()).split('\n')) {
+    try {
+      const m = JSON.parse(line);
+      if (m.event === 'message') {
+        const d = JSON.parse(m.message);
+        if (/^https:\/\/[^/?#]+$/.test(d.url)) url = d.url;
+      }
+    } catch { /* skip */ }
+  }
+  return url;
+}
+
+async function find() {
+  clearTimeout(retryTimer);
+  if (!cfg) {
+    say('Baby Monitor', 'This device is not connected to a baby phone yet.', false);
+    $('#pairCard').classList.remove('hidden');
+    return;
+  }
+  say('Baby Monitor', 'Finding the baby phone…', true);
+  try {
+    const url = await latestLink();
+    if (!url) {
+      say('Baby phone not found', 'The baby phone has not shared its link yet. Check that it is on, connected to Wi-Fi, and the Baby Monitor app is open. Trying again…', true);
+      retryTimer = setTimeout(find, 15000);
+      return;
+    }
+    const h = await fetch(url + '/api/health', { cache: 'no-store' });
+    if (!h.ok) throw new Error('health ' + h.status);
+    monitorUrl = url;
+    ready();
+  } catch (e) {
+    say('Baby phone is offline', 'It may be restarting or have lost its internet connection. Trying again…', true);
+    retryTimer = setTimeout(find, 10000);
+  }
+}
+
+function viewerLink() {
+  return `${monitorUrl}/viewer.html?k=${encodeURIComponent(cfg.k)}&door=${encodeURIComponent(homeUrl)}`;
+}
+
+function ready() {
+  const alerts = localStorage.getItem('bm-door-alerts'); // 'on' | 'skip' | null
+  $('#watchBtn').href = viewerLink();
+  if (alerts && !stay) { location.replace(viewerLink()); return; }
+  say('Baby phone found', 'Everything is ready.', false);
+  $('#readyBox').classList.remove('hidden');
+  renderAlerts();
+}
+
+function renderAlerts() {
+  const on = localStorage.getItem('bm-door-alerts') === 'on';
+  $('#alertCard').classList.remove('hidden');
+  $('#skipBtn').classList.toggle('hidden', on || stay);
+  $('#iosSteps').classList.add('hidden');
+  $('#alertBtn').classList.remove('hidden');
+  if (on) {
+    $('#alertTitle').textContent = 'Alerts are on';
+    $('#alertText').textContent = 'This device gets a notification when the baby wakes or moves, even with this page closed.';
+    $('#alertBtn').textContent = 'Turn off alerts';
+    $('#alertBtn').className = 'ghost';
+  } else if (isIOS && !standalone) {
+    $('#alertTitle').textContent = 'Get alerts on this iPhone or iPad';
+    $('#alertText').textContent = 'Apple allows alerts only from the home screen:';
+    $('#iosSteps').classList.remove('hidden');
+    $('#alertBtn').classList.add('hidden');
+  } else if (!canPush) {
+    $('#alertText').textContent = 'This browser cannot get notifications. Try Chrome on Android, or Safari on iPhone (iOS 16.4 or newer).';
+    $('#alertBtn').classList.add('hidden');
+  } else {
+    $('#alertTitle').textContent = 'Get alerts on this device';
+    $('#alertText').textContent = 'Get a notification when the baby wakes or moves, even when this page is closed.';
+    $('#alertBtn').textContent = 'Turn on alerts';
+    $('#alertBtn').className = 'primary';
+  }
+}
+
+function b64ToBytes(b64) {
+  const pad = '='.repeat((4 - b64.length % 4) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+
+async function tellMonitor(sub, off) {
+  const r = await fetch(monitorUrl + '/api/door/subscribe', {
+    method: 'POST', headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify({ k: cfg.k, sub, off: !!off }),
+  });
+  if (!r.ok) throw new Error(((await r.json().catch(() => ({}))).error) || 'The baby phone did not answer');
+}
+
+$('#alertBtn').onclick = async () => {
+  $('#err').textContent = '';
+  $('#alertBtn').disabled = true;
+  try {
+    const reg = await navigator.serviceWorker.register('sw.js');
+    await navigator.serviceWorker.ready;
+    if (localStorage.getItem('bm-door-alerts') === 'on') {
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) { await tellMonitor(sub.toJSON(), true).catch(() => {}); await sub.unsubscribe(); }
+      localStorage.setItem('bm-door-alerts', 'skip');
+    } else {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') throw new Error('Notifications were not allowed. Allow them in this browser\'s settings, then try again.');
+      const { vapidPublicKey } = await (await fetch(monitorUrl + '/api/door/vapid', { cache: 'no-store' })).json();
+      if (!vapidPublicKey) throw new Error('Alerts are not available on this baby phone.');
+      let sub = await reg.pushManager.getSubscription();
+      if (sub) await sub.unsubscribe();
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(vapidPublicKey) });
+      await tellMonitor(sub.toJSON(), false);
+      localStorage.setItem('bm-door-alerts', 'on');
+    }
+  } catch (e) { $('#err').textContent = e.message || String(e); }
+  $('#alertBtn').disabled = false;
+  renderAlerts();
+};
+$('#skipBtn').onclick = () => { localStorage.setItem('bm-door-alerts', 'skip'); location.replace(viewerLink()); };
+
+$('#pasteBtn').onclick = () => {
+  try {
+    const u = new URL($('#pasteIn').value.trim());
+    const p = new URLSearchParams(u.hash.slice(1));
+    if (!p.get('t') || !p.get('k')) throw new Error();
+    cfg = { t: p.get('t'), k: p.get('k') };
+    localStorage.setItem(STORE, JSON.stringify(cfg));
+    $('#pairCard').classList.add('hidden');
+    find();
+  } catch { $('#err').textContent = 'That is not a Baby Monitor parent link.'; }
+};
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !monitorUrl) find(); });
+find();
+</script>
+</body>
+</html>

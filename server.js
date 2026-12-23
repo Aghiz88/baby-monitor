@@ -8,7 +8,8 @@
  * - Alerts: in-app, Web Push (when served over HTTPS) and optional ntfy.sh
  * - Media library for songs / videos played on the camera phone
  *
- * Runs on the old Android phone itself (Termux) or on any PC / Raspberry Pi.
+ * Runs inside the Baby Monitor Android app (APP_MODE=android), on any PC,
+ * or on a phone with Termux.
  */
 
 const http = require('http');
@@ -66,6 +67,14 @@ if (!PIN) {
 }
 // Secret inside the QR-code links: scanning one signs the device in without typing the PIN.
 if (!config.inviteKey) { config.inviteKey = crypto.randomBytes(24).toString('base64url'); writeJson(CONFIG_FILE, config); }
+
+// Phone-app mode: the baby phone is the server and the camera at the same time.
+const APP_MODE = (process.env.APP_MODE || '').toLowerCase();
+// Fixed address for parents (a free GitHub Pages page). The internet link changes on every
+// restart, so the server posts the current link to a secret ntfy.sh topic and the page reads it.
+const DOOR_URL = process.env.DOOR_URL ? process.env.DOOR_URL.replace(/\/?$/, '/') : '';
+const RELAY_SERVER = (process.env.RELAY_SERVER || 'https://ntfy.sh').replace(/\/$/, '');
+if (DOOR_URL && !config.relayTopic) { config.relayTopic = 'bm-' + crypto.randomBytes(16).toString('hex'); writeJson(CONFIG_FILE, config); }
 if (String(PIN).length < 4) {
   console.error('MONITOR_PIN must be at least 4 characters.');
   process.exit(1);
@@ -191,7 +200,7 @@ function notifyExternal(ev) {
   const title = ALERT_TITLES[ev.kind] || 'Baby monitor';
   const body = ev.message || title;
   if (webpush && pushSubs.length) {
-    const payload = JSON.stringify({ title, body, tag: 'bm-' + ev.kind, url: '/viewer.html', time: ev.time });
+    const payload = JSON.stringify({ title, body, tag: 'bm-' + ev.kind, url: doorLink() || '/viewer.html', time: ev.time });
     pushSubs.forEach(sub => {
       webpush.sendNotification(sub, payload, { TTL: 300, urgency: 'high' }).catch(err => {
         if (err.statusCode === 404 || err.statusCode === 410) {
@@ -298,7 +307,28 @@ async function handle(req, res) {
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
 
-  if (p === '/api/health') return send(res, 200, { ok: true });
+  const cors = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' };
+  if (p === '/api/health') return send(res, 200, { ok: true, cameraOnline: !!camera }, cors);
+
+  // Used by the fixed-address page (another website), so these answer cross-origin.
+  if (p === '/api/door/vapid') return send(res, 200, { vapidPublicKey: vapid ? vapid.publicKey : null }, cors);
+  if (p === '/api/door/subscribe' && req.method === 'POST') {
+    const ip = clientIp(req);
+    if (tooManyFails(ip)) return send(res, 429, { error: 'Too many attempts. Try again in 15 minutes.' }, cors);
+    let body = null;
+    try { body = JSON.parse((await readBody(req)).toString()); } catch { /* bad json */ }
+    if (!body || !safeEqual(String(body.k || ''), config.inviteKey)) {
+      noteFail(ip);
+      return send(res, 401, { error: 'This link no longer works. Scan the parent QR code on the baby phone again.' }, cors);
+    }
+    if (!webpush) return send(res, 501, { error: 'Alerts are not available' }, cors);
+    const sub = body.sub;
+    if (!sub || typeof sub.endpoint !== 'string' || !/^https:\/\//.test(sub.endpoint)) return send(res, 400, { error: 'Invalid subscription' }, cors);
+    pushSubs = pushSubs.filter(x => x.endpoint !== sub.endpoint);
+    if (!body.off) pushSubs.push({ endpoint: sub.endpoint, keys: sub.keys });
+    writeJson(SUBS_FILE, pushSubs);
+    return send(res, 200, { ok: true }, cors);
+  }
 
   if (p === '/api/login' && req.method === 'POST') {
     const ip = clientIp(req);
@@ -503,6 +533,7 @@ const tunnel = { state: REMOTE === 'off' ? 'off' : 'starting', error: null };
 const children = new Set();
 
 async function findCloudflared() {
+  if (process.env.CLOUDFLARED_BIN && fs.existsSync(process.env.CLOUDFLARED_BIN)) return process.env.CLOUDFLARED_BIN;
   const exe = process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
   const local = path.join(DATA_DIR, 'bin', exe);
   if (fs.existsSync(local)) return local;
@@ -526,6 +557,17 @@ async function findCloudflared() {
   return local;
 }
 
+// In the phone app the server can be ended suddenly, leaving the old cloudflared running: stop it.
+const TUNNEL_PID = path.join(DATA_DIR, 'cloudflared.pid');
+function stopStaleTunnel() {
+  try {
+    const pid = Number(fs.readFileSync(TUNNEL_PID, 'utf8'));
+    if (pid && process.platform !== 'win32' && fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('cloudflared')) {
+      process.kill(pid);
+    }
+  } catch { /* not running */ }
+}
+
 async function startTunnel() {
   if (REMOTE === 'off') return;
   let bin;
@@ -539,14 +581,17 @@ async function startTunnel() {
     ? ['tunnel', '--no-autoupdate', 'run', '--token', token]
     : ['tunnel', '--no-autoupdate', '--url', `http://localhost:${PORT}`];
   tunnel.state = 'starting'; tunnel.error = null;
+  stopStaleTunnel();
   const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   children.add(child);
+  try { fs.writeFileSync(TUNNEL_PID, String(child.pid)); } catch { /* ignore */ }
   const onData = d => {
     const text = d.toString();
     const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(text);
     if (m && !token && publicUrl !== m[0]) {
       publicUrl = m[0]; tunnel.state = 'on';
       console.log('  Internet link : ' + publicUrl);
+      publishRelay();
     }
     if (token && /Registered tunnel connection/i.test(text)) tunnel.state = 'on';
   };
@@ -559,6 +604,40 @@ async function startTunnel() {
     tunnel.state = 'restarting';
     setTimeout(startTunnel, 5000);
   });
+}
+
+// ------------------------------------------------ fixed address (door) ---
+let doorOk = false;
+let relayRetry = null;
+/** Link to the fixed-address page with this monitor's secret topic and key (after #, never sent to a server). */
+function doorLink() {
+  return doorOk && config.relayTopic ? `${DOOR_URL}#t=${config.relayTopic}&k=${encodeURIComponent(config.inviteKey)}` : null;
+}
+async function checkDoor() {
+  if (!DOOR_URL) return;
+  try {
+    const r = await fetch(DOOR_URL + 'door.json', { cache: 'no-store' });
+    const ok = r.ok && (await r.json()).app === 'baby-monitor';
+    if (ok !== doorOk) console.log('  Fixed address : ' + (ok ? DOOR_URL : 'not published yet (' + DOOR_URL + ')'));
+    doorOk = ok;
+  } catch { /* offline: keep the last answer */ }
+}
+function publishRelay() {
+  clearTimeout(relayRetry);
+  if (!DOOR_URL || !config.relayTopic || !publicUrl) return;
+  fetch(`${RELAY_SERVER}/${config.relayTopic}`, {
+    method: 'POST', body: JSON.stringify({ url: publicUrl, at: Date.now() }),
+  }).then(r => { if (!r.ok) throw new Error('status ' + r.status); })
+    .catch(err => {
+      console.warn('  Could not share the internet link: ' + err.message + ' (retrying in 1 min)');
+      relayRetry = setTimeout(publishRelay, 60000);
+    });
+}
+if (DOOR_URL) {
+  checkDoor();
+  setInterval(checkDoor, 30 * 60e3);
+  // ntfy.sh keeps messages for 12 hours, so post the link again every 4 hours.
+  setInterval(publishRelay, 4 * 3600e3);
 }
 
 async function qrSvg(text) {
@@ -577,10 +656,19 @@ async function setupInfo(admin) {
     const cameraUrl = `${b.base}/camera.html?k=${key}`, viewerUrl = `${b.base}/viewer.html?k=${key}`;
     links.push({ ...b, cameraUrl, viewerUrl, cameraQr: await qrSvg(cameraUrl), viewerQr: await qrSvg(viewerUrl) });
   }
+  const door = doorLink();
+  if (door && publicUrl) {
+    const internet = links.find(l => l.id === 'internet');
+    links.unshift({ id: 'door', label: 'Anywhere (fixed address)', base: DOOR_URL, warning: false,
+      cameraUrl: internet.cameraUrl, cameraQr: internet.cameraQr, viewerUrl: door, viewerQr: await qrSvg(door) });
+  }
   return {
     admin, links, tunnel, cameraOnline: !!camera, viewers: viewers.size,
+    hostIsCamera: APP_MODE === 'android',
+    door: DOOR_URL ? { url: DOOR_URL, ok: doorOk } : null,
     pin: admin ? PIN : null,
     localViewer: admin ? `/viewer.html?k=${key}` : null,
+    localCamera: admin ? `/camera.html?k=${key}` : null,
   };
 }
 
@@ -757,6 +845,7 @@ async function main() {
   console.log('  ==============================================');
   console.log(`  Web Push      : ${webpush ? 'available' : 'not installed'}`);
   console.log(`  ntfy alerts   : ${NTFY_TOPIC ? NTFY_SERVER + '/' + NTFY_TOPIC : 'off'}`);
+  if (APP_MODE) console.log(`  App mode      : ${APP_MODE}`);
   if (httpsServer) for (const ip of lanIps()) console.log(`  Home Wi-Fi    : https://${ip}:${HTTPS_PORT}`);
   if (REMOTE === 'off') console.log('  Internet link : off (REMOTE=off)');
   else console.log('  Internet link : starting…');

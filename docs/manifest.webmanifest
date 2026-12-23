@@ -1,0 +1,14 @@
+{
+  "name": "Baby Monitor",
+  "short_name": "Baby Monitor",
+  "description": "Watch the baby and get alerts from the baby phone.",
+  "display": "standalone",
+  "scope": "./",
+  "background_color": "#16152b",
+  "theme_color": "#16152b",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

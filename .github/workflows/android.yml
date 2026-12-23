@@ -1,0 +1,53 @@
+# Builds the Baby Monitor Android app (APK) and publishes it on the repo's Releases page.
+name: Android app
+
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', 'public/**', 'server.js', 'package.json', 'package-lock.json', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+
+      - uses: actions/setup-node@v4
+        with: { node-version: '18' }
+
+      - name: Server packages
+        run: npm ci --omit=dev
+
+      - name: Node.js for Android and cloudflared
+        run: python3 android/tools/fetch_deps.py
+
+      - name: Android SDK parts
+        run: yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264" "cmake;3.22.1" > /dev/null
+
+      - name: Build APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Rename
+        run: cp android/app/build/outputs/apk/release/app-release.apk BabyMonitor.apk
+
+      - uses: actions/upload-artifact@v4
+        with: { name: BabyMonitor-apk, path: BabyMonitor.apk }
+
+      - name: Publish on the Releases page
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: app-latest
+          name: Baby Monitor app (latest)
+          body: |
+            Install **BabyMonitor.apk** on the old Android phone (the baby phone).
+            Open this page on that phone, tap BabyMonitor.apk, then allow installing from your browser when asked.
+          files: BabyMonitor.apk
+          make_latest: true

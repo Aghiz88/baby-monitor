@@ -1,0 +1,87 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Third-party binaries (not in git): Node.js for Android and cloudflared.
+// Get them with tools/fetch-deps.sh (or tools/fetch-deps.ps1 on Windows).
+def thirdParty = file("${rootDir}/third_party")
+def repoRoot = file("${rootDir}/..")
+
+android {
+    namespace 'org.babymonitor.app'
+    compileSdk 34
+    ndkVersion '26.3.11579264'
+
+    defaultConfig {
+        applicationId 'org.babymonitor.app'
+        minSdk 24
+        // 33, not 34: the old phone runs Android 10 and this keeps background rules simple.
+        targetSdk 33
+        versionCode 1
+        versionName '2.0.0'
+        buildConfigField 'String', 'DOOR_URL', "\"${project.findProperty('doorUrl') ?: ''}\""
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
+        externalNativeBuild {
+            cmake {
+                arguments "-DNODE_INCLUDE=${thirdParty}/nodejs-mobile/include/node",
+                          "-DJNILIBS=${thirdParty}/jniLibs",
+                          '-DANDROID_STL=c++_shared'
+                cppFlags '-std=c++17'
+            }
+        }
+    }
+
+    // One shared key, so an APK built on the PC or by GitHub can update the other.
+    signingConfigs {
+        shared {
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+    buildTypes {
+        debug { signingConfig signingConfigs.shared }
+        release {
+            signingConfig signingConfigs.shared
+            minifyEnabled false
+        }
+    }
+
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    externalNativeBuild {
+        cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' }
+    }
+    sourceSets {
+        main {
+            jniLibs.srcDirs += ["${thirdParty}/jniLibs"]
+            assets.srcDirs += ["${buildDir}/nodejs-assets"]
+        }
+    }
+    packagingOptions {
+        // Extract .so files to disk: cloudflared is started as a program from there.
+        jniLibs { useLegacyPackaging true }
+    }
+    androidResources { noCompress 'zip' }
+}
+
+// Pack the Node server (server.js, web pages and node_modules) from the repo root into the APK.
+def zipNodeProject = tasks.register('zipNodeProject', Zip) {
+    from(repoRoot) {
+        include 'server.js', 'package.json', 'public/**', 'node_modules/**'
+        exclude 'node_modules/.bin/**', 'node_modules/.package-lock.json'
+    }
+    archiveFileName = 'nodejs-project.zip'
+    destinationDirectory = file("${buildDir}/nodejs-assets")
+    doFirst {
+        if (!file("${repoRoot}/node_modules/ws").exists())
+            throw new GradleException('Run "npm install --omit=dev" in the repo folder first.')
+        if (!file("${thirdParty}/jniLibs/arm64-v8a/libnode.so").exists())
+            throw new GradleException('Run android/tools/fetch-deps first (Node.js for Android and cloudflared).')
+    }
+}
+tasks.named('preBuild') { dependsOn zipNodeProject }

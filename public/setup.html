@@ -53,7 +53,7 @@
   </div>
 
   <div class="qr-grid" id="qrGrid">
-    <div class="card qr-card">
+    <div class="card qr-card" id="camCard">
       <div class="step"><b>1</b><h2>The baby phone</h2></div>
       <div class="qr" id="camQr"></div>
       <ol class="steps">
@@ -64,7 +64,7 @@
       <button class="ghost small copy" id="copyCam"><i class="ic" data-i="copy"></i>Copy link</button>
     </div>
     <div class="card qr-card">
-      <div class="step"><b>2</b><h2>Each parent's phone or tablet</h2></div>
+      <div class="step"><b id="viewNum">2</b><h2>Each parent's phone or tablet</h2></div>
       <div class="qr" id="viewQr"></div>
       <ol class="steps">
         <li>Scan this code and tap <b>Start watching</b>.</li>
@@ -78,9 +78,14 @@
   <div class="foot">
     <div class="card">
       <h3>Good to know</h3>
-      <ul>
+      <ul id="goodPc">
         <li>Keep this PC on, with the black Baby Monitor window open. Set it to never sleep.</li>
-        <li>The internet link changes when the PC restarts. Then scan the new codes.</li>
+        <li id="pcLinkNote">The internet link changes when the PC restarts. Then scan the new codes.</li>
+        <li>Anyone who scans these codes can watch. Keep them private.</li>
+      </ul>
+      <ul id="goodApp" class="hidden">
+        <li>Keep the baby phone plugged in and on Wi-Fi, with the Baby Monitor app open. The screen goes dark by itself.</li>
+        <li id="appLinkNote">The fixed address keeps working after the baby phone restarts. You scan only once.</li>
         <li>Anyone who scans these codes can watch. Keep them private.</li>
       </ul>
     </div>
@@ -98,7 +103,7 @@
 <script src="/icons.js"></script>
 <script>
 'use strict';
-let info = null, chosen = localStorage.getItem('bm-setup-link') || 'internet';
+let info = null, chosen = localStorage.getItem('bm-setup-link') || 'door';
 const $ = s => document.querySelector(s);
 
 async function load() {
@@ -108,7 +113,7 @@ async function load() {
     info = await r.json();
     render();
     $('#err').textContent = '';
-  } catch (e) { $('#err').textContent = 'Lost contact with Baby Monitor. Check that the black Baby Monitor window is still open on this PC.'; }
+  } catch (e) { $('#err').textContent = 'Lost contact with Baby Monitor. Check that it is still running.'; }
 }
 
 function render() {
@@ -120,6 +125,19 @@ function render() {
   $('#cDot').className = 'dot ' + (info.cameraOnline ? 'ok' : 'warn');
   $('#vCount').textContent = info.viewers;
   if (info.pin) { $('#pinBox').classList.remove('hidden'); $('#pin').textContent = info.pin; }
+  const app = !!info.hostIsCamera;
+  $('#camCard').classList.toggle('hidden', app);
+  $('#viewNum').textContent = app ? '1' : '2';
+  $('#goodPc').classList.toggle('hidden', app);
+  $('#goodApp').classList.toggle('hidden', !app);
+  const hasDoor = info.links.some(l => l.id === 'door');
+  $('#pcLinkNote').textContent = hasDoor
+    ? 'Use the fixed address: it keeps working after the PC restarts.'
+    : 'The internet link changes when the PC restarts. Then scan the new codes.';
+  $('#appLinkNote').textContent = hasDoor
+    ? 'The fixed address keeps working after the baby phone restarts. You scan only once.'
+    : (info.door ? 'The fixed address is not published yet, so this internet link changes when the baby phone restarts.'
+                 : 'The internet link changes when the baby phone restarts. Then scan the new code.');
   $('#resetBtn').classList.toggle('hidden', !info.admin);
   $('#resetNote').classList.toggle('hidden', !info.admin);
 
@@ -135,12 +153,19 @@ function render() {
   let link = info.links.find(l => l.id === chosen) || info.links[0];
   sel.value = link.id;
   $('#linkNote').textContent = link.warning
-    ? 'Works only on the same Wi-Fi as this PC.'
-    : 'Works anywhere: at home, at work or on mobile data.';
+    ? 'Works only on the same Wi-Fi as the ' + (app ? 'baby phone.' : 'PC.')
+    : link.id === 'door' ? 'Works anywhere and never changes.' : 'Works anywhere: at home, at work or on mobile data.';
   $('#warnBox').classList.toggle('hidden', !link.warning);
   if ($('#camQr').dataset.url !== link.cameraUrl) { $('#camQr').innerHTML = link.cameraQr; $('#camQr').dataset.url = link.cameraUrl; }
   if ($('#viewQr').dataset.url !== link.viewerUrl) { $('#viewQr').innerHTML = link.viewerQr; $('#viewQr').dataset.url = link.viewerUrl; }
-  $('#openViewer').href = info.localViewer || '/viewer.html';
+  if (app && info.localCamera) {
+    $('#openViewer').href = info.localCamera;
+    if (!$('#openViewer').dataset.app) {
+      $('#openViewer').dataset.app = '1';
+      $('#openViewer').innerHTML = '<i class="ic" data-i="camera"></i>Back to the camera';
+      BMIcon.hydrate();
+    }
+  } else $('#openViewer').href = info.localViewer || '/viewer.html';
   $('#copyCam').onclick = () => copy(link.cameraUrl);
   $('#copyView').onclick = () => copy(link.viewerUrl);
 }

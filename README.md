@@ -1,31 +1,42 @@
 # 👶 Baby Monitor
 
 Turn an old Android phone into a baby monitor that you can watch from any phone, iPad, tablet or computer, at home or from anywhere.
-Your PC runs the server. All the other devices connect when you **scan a QR code**.
+The old phone does everything by itself: it is the camera **and** the server. Parents **scan a QR code once**.
+No PC and no monthly cost.
 
-## Quick start (3 steps)
+## Quick start
 
-**1. On your Windows PC:** double-click **`Start Baby Monitor.bat`**.
-   - The first time, it installs what it needs (about 1 minute). If Windows asks, click **Allow access**.
-   - Your browser opens the **setup page** with two QR codes. Keep the black window open.
+**One time: turn on the fixed address (GitHub Pages).**
+On GitHub, open this repo → **Settings → Pages** → *Branch*: **main**, folder **/docs** → **Save**.
+After a minute, `https://aghiz88.github.io/baby-monitor/` shows the Baby Monitor page.
 
-**2. On the old Android phone:** scan the **"The baby phone"** QR code with the Camera app → tap the link → tap **Start** → tap **Allow**. The screen goes dark by itself after 2 minutes; monitoring keeps running.
-   Put the phone near the cot and connect the charger.
+**1. On the old Android phone (the baby phone):**
+1. Open this repo's **Releases** page on the phone and tap **BabyMonitor.apk**.
+2. When asked, allow your browser to install apps, then tap **Install**.
+3. Open **Baby Monitor**. Tap **Allow** for the camera and microphone, and **Allow** to run in the background.
+4. Tap **Start**. Put the phone near the cot, plugged into the charger and on Wi-Fi.
+   The screen goes dark by itself after 2 minutes. Monitoring keeps running.
 
-**3. On your phone / iPad / tablet:** scan the **"Each parent's phone or tablet"** QR code → tap **Start watching**.
-   Tap **Turn on alerts**. Add the page to your home screen (iPhone/iPad: Share → Add to Home Screen).
+**2. On each parent's phone, iPad, tablet or computer:**
+1. On the baby phone, tap the ⚙ settings button → **Show parent QR codes**.
+2. Scan **"Each parent's phone or tablet"** with the parent's device.
+3. Tap **Turn on alerts**. On iPhone/iPad, first tap **Share → Add to Home Screen**, open Baby Monitor from the home screen, then turn on alerts there.
+4. Then tap **Watch the baby**. Next time, just open the page (or the home-screen icon): it finds the baby phone by itself.
 
-That is all. It works at home and away from home (on mobile data).
-
-> To add a device later, open **http://localhost:8080/setup** on the PC and scan again.
-> To watch on the PC itself, click **Watch on this PC** on the setup page.
+That is all. It works at home and away from home (on mobile data), and you never need to scan again,
+even after the baby phone restarts.
 
 ### Good to know
-- **Keep the PC on and stop it from sleeping** (Settings → System → Power → Screen and sleep → *Never* when plugged in).
-- **The internet link changes when the PC or the Baby Monitor restarts.** Then open the setup page and scan the new QR codes again. For a permanent link, see [Permanent internet link](#permanent-internet-link-optional).
-- **Old Android phone:** Settings → Apps → Chrome → Battery → **Unrestricted**. Keep Chrome open on the camera page. The screen stays on. Tap 🌙 for a dark screen.
-- **Treat the QR codes like a password.** Anyone who scans them can watch. On the setup page, **Make new QR codes** signs out all devices.
-- The video goes directly from the baby phone to your devices (peer-to-peer) where possible. The PC handles only sign-in, alerts and the link.
+- **Keep the app open on the baby phone.** If you press Home or open another app, the camera stops (the server and alerts keep running). After the phone restarts, the camera opens by itself, or a "Tap to start the camera" alert appears.
+- **Battery:** keep the baby phone on the charger. If your phone has its own battery saver (Xiaomi, Oppo, Huawei, Samsung), set Baby Monitor to *No restrictions* / *Allow background activity*.
+- **Treat the QR codes like a password.** Anyone who scans them can watch. **Make new codes** (on the QR-code page) signs out every device.
+- Video goes directly from the baby phone to your devices where possible. On some mobile networks a direct connection is not possible: you then get **picture mode** (a few photos per second, no sound) until you are back on Wi-Fi.
+- The fixed-address page only finds the baby phone's current link (posted to a secret topic on the free ntfy.sh service). Video, sign-in and alerts go to the baby phone itself.
+
+### Option: use a PC as the server instead
+The PC version still works: double-click **`Start Baby Monitor.bat`** on Windows. The setup page opens with two QR codes:
+scan **"The baby phone"** on the old phone (it opens the camera in Chrome) and **"Each parent's phone or tablet"** on your devices.
+Keep the PC on and the black window open. To watch on the PC itself, click **Watch on this PC**.
 
 ## Features
 | | |
@@ -43,7 +54,8 @@ That is all. It works at home and away from home (on mobile data).
 ## Links on the setup page
 | Link type | Use it when | Notes |
 |---|---|---|
-| **Anywhere (internet link)** (default) | Always, if the PC has internet | Free Cloudflare link with a valid certificate. No warnings. Works on mobile data. Changes after a restart. |
+| **Anywhere (fixed address)** (default) | Always | The GitHub Pages address. Never changes. Shown once Pages is turned on. |
+| **Anywhere (internet link)** | If the fixed address is not set up | Free Cloudflare link with a valid certificate. Works on mobile data. Changes after a restart. |
 | **Home Wi-Fi only** | No internet, or you want to stay local | `https://<PC-IP>:8443`. Each device shows a security warning the first time (Android: *Advanced → Proceed*). iPhone/iPad push does not work on this link. |
 
 ### Permanent internet link (optional)
@@ -62,11 +74,15 @@ That is all. It works at home and away from home (on mobile data).
 | `NTFY_TOPIC` | – | Also send alerts to the ntfy app |
 | `TURN_URL` / `TURN_USERNAME` / `TURN_CREDENTIAL` | – | Relay for networks that block direct video |
 | `MAX_UPLOAD_MB` | 300 | Maximum upload size for songs and videos |
+| `DOOR_URL` | – (set in the app) | Fixed-address page; the server posts its current link for it |
 
 ## Troubleshooting
 | Problem | Fix |
 |---|---|
-| Setup page does not open | Open **http://localhost:8080/setup** in the PC browser. |
+| Parent page says "Baby phone is offline" | Check that the baby phone is on Wi-Fi and the Baby Monitor app is open. It retries by itself. |
+| "Fixed address is not published yet" on the QR page | Turn on GitHub Pages (see Quick start). The baby phone checks again every 30 minutes, or restart the app. |
+| App stops after a while | Turn off battery saving for Baby Monitor in the phone settings, and keep it charging. |
+| Setup page does not open (PC version) | Open **http://localhost:8080/setup** in the PC browser. |
 | "Internet link: not available" | Check the PC internet connection. Meanwhile, select **Home Wi-Fi only** in *Link type*. |
 | "This QR link is no longer valid" | Scan the new QR codes on the setup page. |
 | Viewer shows **Picture mode** | The network blocks direct video. You still see pictures (without sound). To fix it, add a TURN server. |
@@ -75,21 +91,36 @@ That is all. It works at home and away from home (on mobile data).
 
 ## Other ways to run the server
 - **Mac / Linux / Raspberry Pi:** install Node.js 18+ and run `sh scripts/start.sh`.
-- **On the old Android phone itself (no PC):** install Termux from F-Droid, copy this folder, run `sh scripts/termux-setup.sh` and then `sh scripts/start.sh`. Open the setup page in Chrome on that phone.
+- **Termux on Android:** install Termux from F-Droid, copy this folder, run `sh scripts/termux-setup.sh` and then `sh scripts/start.sh`.
+
+## Building the Android app
+GitHub builds it on every push (see *Actions*) and puts **BabyMonitor.apk** on the *Releases* page.
+To build it on a PC: install JDK 17 and the Android SDK (platform 34, build-tools 34, NDK 26.3.11579264, CMake 3.22.1), then:
+```
+npm install --omit=dev
+python android/tools/fetch_deps.py      # Node.js for Android + cloudflared (checksums checked)
+cd android && ./gradlew assembleRelease # -> app/build/outputs/apk/release/app-release.apk
+```
+The app (`android/`) runs `server.js` with [nodejs-mobile](https://github.com/nodejs-mobile/nodejs-mobile) in a background service
+and shows `camera.html` in a full-screen WebView. Builds are signed with the shared key `android/app/debug.keystore`,
+so an APK from GitHub can update one built on the PC (fine for family use; do not publish the app this way).
 
 ## How it works
 ```
- Old Android phone (camera.html)  ── WebRTC video/audio + talk ──▶  Your devices (viewer.html)
-              │                                                              │
-              └─────────── WebSocket: sign-in, alerts, commands ─────────────┘
-                                          │
-                       PC: server.js  (+ Cloudflare link for access from anywhere)
+ Baby phone: Baby Monitor app                                  Parents' devices (browser)
+   camera.html  ── WebRTC video/audio + talk ─────────────────▶  viewer.html
+   server.js    ◀── WebSocket: sign-in, alerts, commands ──────  (via Cloudflare link)
+       │  posts its current link                                        ▲
+       ▼                                                                 │ finds the link
+   ntfy.sh secret topic  ──────────────────────────────▶  docs/ fixed address (GitHub Pages)
 ```
 - `server.js`: server, QR sign-in, automatic HTTPS, internet link, alerts (push/ntfy), media library.
 - `public/camera.js`: camera, motion and sound detection, media player.
 - `public/viewer.js`: live view, talk, alerts, remote control.
 - `public/setup.html`: setup page with QR codes.
 - `public/motion.js`: motion detection core (`npm test`).
+- `docs/`: fixed-address page for parents (GitHub Pages) and its alert service worker.
+- `android/`: the Android app.
 
 ## Safety
 This is a helper, **not a medical device**. It does not monitor breathing. Always follow safe-sleep guidance.

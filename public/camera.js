@@ -48,6 +48,13 @@ if (!window.isSecureContext) {
 }
 $('#startCamera').value = S.facing === 'user' ? 'user' : 'environment';
 
+// Inside the Baby Monitor Android app: start straight away after the first time.
+if (window.BMApp) {
+  document.querySelectorAll('.app-only').forEach(el => el.classList.remove('hidden'));
+  $('#appStop').onclick = () => { if (confirm('Stop monitoring? Parents will see the baby phone as offline.')) BMApp.stop(); };
+  if (S.started) setTimeout(() => $('#startBtn').click(), 300);
+}
+
 // ---------------------------------------------------------------- start ---
 $('#startBtn').onclick = async () => {
   $('#startErr').textContent = '';
@@ -59,6 +66,7 @@ $('#startBtn').onclick = async () => {
     await startStream();
     Sounds.unlock();
     $('#startOverlay').classList.add('hidden');
+    if (!S.started) { S.started = true; save(); }
     keepAwake();
     initBattery();
     startAudioMeter();
@@ -595,6 +603,8 @@ $('#mediaClose').onclick = () => stopMedia();
 function setScreen(mode) {
   screenMode = mode === 'dim' ? 'dim' : 'on';
   $('#dim').classList.toggle('hidden', screenMode !== 'dim');
+  // Inside the Android app, also turn the backlight right down.
+  if (window.BMApp) try { BMApp.setDim(screenMode === 'dim'); } catch { /* old app */ }
   sendStatus();
 }
 $('#dimBtn').onclick = () => setScreen('dim');
